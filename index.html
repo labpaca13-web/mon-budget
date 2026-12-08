@@ -429,7 +429,7 @@ const LS = 'monbudget.v1';
 const queues = {}, pend = {};
 let saveT = null;
 function saveSoon(){ clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; saveProf(); }, 500); }
-function persistLocalOnly(){ try{ localStorage.setItem(LS, JSON.stringify({prof:S.prof, buckets:S.buckets})); }catch(e){} }
+function persistLocalOnly(){ if (S.asleep) return; try{ localStorage.setItem(LS, JSON.stringify({prof:S.prof, buckets:S.buckets})); }catch(e){} }
 function persistLocal(){ persistLocalOnly(); fileWriteSoon(); try { syncSoon(); } catch(e){} }
 
 /* ---------- fichier de données sur le disque (version autonome) ----------
@@ -448,7 +448,7 @@ let fileH = null, fileOK = false, fileQ = Promise.resolve(), fileT = null, lastS
 async function fileElsewhere(){ try { const d = JSON.parse((await (await fileH.getFile()).text()) || '{}'); return d && d.prof && d.saved && fileTag && d.saved !== fileTag ? d : null; } catch(e){ return null; } }
 function takeFile(d){ S.prof = d.prof; S.buckets = d.buckets || {}; fileTag = d.saved || null; S.conflict = false; migrate(S.prof); persistLocalOnly(); try { syncSoon(); } catch(e){} compute(); render(); updSaved(); }
 async function fileRecheck(){
-  if (!fileH || !fileOK || fileT || S.conflict || S.gate) return;
+  if (!fileH || !fileOK || fileT || S.conflict || S.gate || S.asleep || syOn()) return;
   const d = await fileElsewhere(); if (d && !fileT){ takeFile(d); toast(em('🔄 ') + 'Tes comptes ont été mis à jour depuis ton autre appareil.'); }
 }
 window.addEventListener('focus', () => { fileRecheck(); });
@@ -460,9 +460,9 @@ function updSaved(){ const el = $('#saved'); if (!el) return;
   let st = ''; try { st = syText(); } catch(e){}
   el.textContent = st ? st : S.mode !== 'local' ? '' : (fileOK ? '✓ Enregistré dans ' + fileH.name + (lastSaved ? ' à ' + pad(lastSaved.getHours()) + ':' + pad(lastSaved.getMinutes()) : '') : (FS && S.prof && S.prof.onboarded ? '⚠ Pas encore relié à un fichier' : '')); }
 function fileWriteSoon(){
-  if (!fileH || !fileOK) return; clearTimeout(fileT);
+  if (!fileH || !fileOK || S.asleep) return; clearTimeout(fileT);
   fileT = setTimeout(() => { fileT = null; if (S.conflict) return; const tag = new Date().toISOString(), body = JSON.stringify({app: 'mon-budget', v: 1, saved: tag, prof: S.prof, buckets: S.buckets});
-    fileQ = fileQ.then(async () => { if (await fileElsewhere()){ S.conflict = true; render(); return; }
+    fileQ = fileQ.then(async () => { if (S.asleep) return; if (!syOn() && await fileElsewhere()){ S.conflict = true; render(); return; }
       const w = await fileH.createWritable(); await w.write(body); await w.close(); fileTag = tag; lastSaved = new Date(); updSaved(); })
       .catch(() => { fileOK = false; updSaved(); render(); toast("Impossible d'écrire dans ton fichier de données : relie-le à nouveau (Réglages → Mes données)."); }); }, 300);
 }
@@ -475,12 +475,16 @@ async function loadFrom(h){
   const d = JSON.parse((await (await h.getFile()).text()) || '{}');
   if (!d.prof){ toast("Ce fichier ne contient pas de comptes. Cherche celui qui s'appelle mon-budget-donnees.json."); return false; }
   S.prof = d.prof; S.buckets = d.buckets || {}; fileH = h; fileOK = true; lastSaved = null; fileTag = d.saved || null; S.conflict = false; await idbSet(h);
-  persistLocalOnly(); S.ready = true; S.gate = ''; render(); updSaved(); return true;
+  persistLocalOnly(); try { syncSoon(); } catch(e){} S.ready = true; S.gate = ''; render(); updSaved(); return true;
 }
 async function linkOpen(){
   try { const [h] = await showOpenFilePicker({types: JSON_TYPES, excludeAcceptAllOption: true}); if (await loadFrom(h)) toast('🎉 Tes comptes sont de retour (' + h.name + ').'); }
   catch(e){ if (!e || e.name !== 'AbortError') toast("Ce fichier ne contient pas de comptes. Cherche celui qui s'appelle mon-budget-donnees.json."); }
 }
+async function mirrorResume(){
+  try { if ((await fileH.requestPermission({mode: 'readwrite'})) === 'granted'){ fileOK = true; fileTag = null; fileWriteSoon(); render(); toast(em('✅ ') + 'Copie de secours reprise dans ' + fileH.name + '.'); return; } } catch(e){}
+  toast('Chrome n\'a pas donné l\'accord : la copie de secours reste en pause.'); }
+async function mirrorStop(){ fileH = null; fileOK = false; fileTag = null; try { const d = await idb(); d.transaction('h', 'readwrite').objectStore('h').delete('file'); } catch(e){} render(); toast('Plus aucune copie dans un fichier. Tes comptes restent sur tes appareils et dans ton espace chiffré.'); }
 async function resume(){
   try { if ((await fileH.requestPermission({mode: 'readwrite'})) === 'granted'){ await loadFrom(fileH); return; } } catch(e){}
   toast('Fichier introuvable : choisis-le.'); S.gate = 'welcome'; render();
@@ -549,11 +553,12 @@ async function initStore(){
   } else {
     try { const raw = JSON.parse(localStorage.getItem(LS) || 'null'); if (raw){ S.prof = raw.prof; S.buckets = raw.buckets || {}; } } catch(e){}
     if (FS){ let h = null; try { h = await idbGet(); } catch(e){}
-      if (h){ fileH = h; let perm = 'prompt'; try { perm = await h.queryPermission({mode: 'readwrite'}); } catch(e){}
-        if (perm === 'granted'){ try { if (await loadFrom(h)){ syInit(); return; } } catch(e){} }
+      if (h && syOn() && S.prof){ fileH = h; let perm = 'prompt'; try { perm = await h.queryPermission({mode: 'readwrite'}); } catch(e){} fileOK = perm === 'granted'; }   /* copie de secours : jamais relue au démarrage, elle pourrait être plus ancienne */
+      else if (h){ fileH = h; let perm = 'prompt'; try { perm = await h.queryPermission({mode: 'readwrite'}); } catch(e){}
+        if (perm === 'granted'){ try { if (await loadFrom(h)){ syInit(); syAskCfg(); return; } } catch(e){} }
         S.gate = 'resume'; }
       else if (!S.prof) S.gate = 'welcome'; }
-    S.ready = true; render(); syInit();
+    S.ready = true; render(); syInit(); syAskCfg();
   }
 }
 
@@ -1413,7 +1418,7 @@ const HELP = {
     i: 'Le fichier principal se met à jour en continu ; la sauvegarde, elle, ne bouge plus. Vider le cache ou l\'historique de Chrome n\'efface rien : au pire, l\'application te redemande d\'ouvrir ton fichier.',
     c: 'Une sauvegarde par mois (le jour du bilan, par exemple) et avant chaque nouvelle version de l\'application : c\'est ton filet si le fichier principal était écrasé par erreur.'},
   sync: {t: 'Ordinateur + téléphone', w: 'Tes comptes, identiques sur ton ordinateur et ton téléphone. Ils sont chiffrés sur ton appareil, avec ta phrase secrète, avant de partir : le service de stockage (Firebase, de Google) ne reçoit que des données illisibles.',
-    a: [['Ton e-mail et ton mot de passe', 'identifient ton espace de stockage. Seul ce compte peut lire ou écrire dans ton espace.'], ['Ta phrase secrète', 'chiffre et déchiffre tes comptes. Elle ne quitte jamais tes appareils : personne ne peut la retrouver, pas même Google. Tape-la une fois par appareil.'], ['Ajouter un appareil', 'donne un lien à ouvrir sur ton téléphone. Il ne contient aucune donnée, seulement l\'adresse de ton espace.'], ['Déconnecter cet appareil', 'à faire si tu perds ou prêtes un appareil.']],
+    a: [['Ton e-mail et ton mot de passe', 'identifient ton espace de stockage. Seul ce compte peut lire ou écrire dans ton espace.'], ['Ta phrase secrète', 'chiffre et déchiffre tes comptes. Elle ne quitte jamais tes appareils : personne ne peut la retrouver, pas même Google. Tape-la une fois par appareil.'], ['Ajouter un appareil', 'donne un lien à ouvrir sur ton téléphone. Il ne contient aucune donnée, seulement l\'adresse de ton espace.'], ['Réserver l\'espace à mon compte', 'prépare des règles de sécurité qui contiennent ton identifiant : une fois collées dans Firebase, personne d\'autre ne peut même y créer un compte utile.'], ['Déconnecter cet appareil', 'à faire si tu perds ou prêtes un appareil.']],
     i: 'Chaque changement part en une seconde. Sans réseau, tu continues : tout part au retour de la connexion. Si deux appareils changent la même chose en même temps, la dernière modification faite sur chaque appareil est gardée, rubrique par rubrique. La taille du texte et le thème restent propres à chaque appareil.',
     c: 'Garde quand même une sauvegarde par mois (Mes données) : si tu oublies ta phrase secrète, c\'est elle qui te sauve.'},
   coach: {t: 'Ton coach', w: 'Des conseils calculés sur tes propres chiffres : tes semaines, tes postes de dépenses, tes mois à venir. Il te parle comme un coach perso : franchement, chiffres à l\'appui.',
@@ -1618,7 +1623,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.08e', SCHEMA = 6;
+const APPVER = '2026.12.08f', SCHEMA = 6;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -1642,6 +1647,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '8 décembre 2026 (nuit)', x: ['Synchronisation plus sûre : une saisie faite hors connexion n\'est plus jamais perdue, même si l\'appli est fermée avant l\'envoi ; une donnée en ligne illisible ne provoque plus aucune suppression ; si un envoi est refusé, l\'appli l\'explique et réessaie toute seule.', 'Plus d\'écran « Te revoilà » à chaque redémarrage : avec la synchronisation, tes comptes s\'ouvrent directement. Ton fichier devient une simple copie de secours (Réglages → Mes données), que tu peux arrêter.', 'Mises à jour : quand une nouvelle version est en ligne, un bandeau te le dit ; un geste suffit, sans rien retaper.', 'Si Mon budget est ouvert deux fois (deux onglets, ou l\'appli du téléphone + Chrome), le plus ancien se met en pause pour ne rien mélanger.', 'Réglages → Ordinateur + téléphone → « Réserver l\'espace à mon compte » : des règles de sécurité prêtes à coller, avec ton identifiant.']},
   {d: '8 décembre 2026 (soir)', x: ['Ordinateur + téléphone : tes comptes peuvent maintenant être les mêmes sur tous tes appareils (Réglages → Ordinateur + téléphone). Ils sont chiffrés sur ton appareil avec une phrase secrète que toi seul connais : le service qui les stocke ne voit que des données illisibles.', 'Chaque appareil garde sa propre taille de texte et son thème. Sans réseau, tu continues à noter : tout part au retour de la connexion.']},
   {d: '8 décembre 2026', x: ['Démarrage : l\'application ne reste plus bloquée sur « Chargement de tes comptes » quand le navigateur tarde à répondre (constaté sur téléphone). Et si elle est ouverte dans un aperçu qui ne peut pas la faire tourner, elle explique comment l\'ouvrir avec Chrome.', 'Remboursements groupés : en notant un remboursement de frais, coche les frais qu\'il couvre (proposition automatique quand le montant correspond). « Voir les frais en attente » sur l\'accueil, et « remboursé / en attente » dans Mes opérations.', 'Dépassement validé par ta hiérarchie : « Ta hiérarchie a validé un autre montant ? » sous le plafond, pour indiquer le montant accepté.', 'Frais pro plafonnés : choisis « Déjeuner (21 € max) » ou « Dîner (25 € max) » en notant le frais. Un dîner à 33 € devient 25 € remboursables + 8 € à ta charge, comptés dans ta semaine. Plafonds réglables dans Réglages → Mes budgets.']},
   {d: '7 décembre 2026 (soir)', x: ['« Ce que j\'ai vraiment » : le détail compte par compte (ce que ta banque affiche, ce que la carte va prélever, ce que tu as vraiment), et une alerte si l\'argent n\'est pas sur le bon compte, avec le virement à faire.', 'Réglages → Mes comptes : « Mon compte principal ». Chaque charge et chaque achat en plusieurs fois indique le compte d\'où il part (« Prélevé sur »).', '« Ce que j\'ai vraiment » explique sa couleur : vert, jaune ou rouge, pourquoi (avec tes chiffres et tes prélèvements), et quoi faire pour repasser au vert, ou ce qui la ferait changer.', 'Charges fixes : nouvelle option « Si ce jour tombe un week-end ou un jour férié » (toujours ce jour-là, avancé au jour ouvré d\'avant, reporté au jour ouvré d\'après). Les dates des prélèvements à venir suivent alors celles de ta banque.', 'Prêt pour le Mac : si tes comptes sont modifiés sur un autre ordinateur (ou dans une autre fenêtre), l\'application ne les écrase plus. Elle se met à jour toute seule quand tu reviens sur sa fenêtre, ou te propose de recharger.', 'Nouvel ordinateur : « J\'ai déjà mes comptes » sur l\'écran d\'accueil ouvre ton fichier mon-budget-donnees.json et tout revient. Sur Mac avec Safari, l\'application explique comment l\'ouvrir avec Chrome.', 'Toute l\'application te tutoie désormais, comme un coach perso.', 'Affichage repensé pour tous les écrans : du petit téléphone à la télé (les grands écrans agrandissent tout, pour rester lisible de loin).']},
@@ -2150,10 +2156,11 @@ function openPaste(){ imp = {acc: P().defAcc, rows: null, mode: 'paste', text: '
    ce qui permet de noter hors connexion, sur deux appareils, sans rien perdre ni ressusciter une opération supprimée. */
 const SYK = 'monbudget.sync', SYB = 'monbudget.sync.base', FBV = '10.12.2';
 const SY = {cfg: null, app: null, auth: null, db: null, user: null, key: null, meta: undefined, unsub: [], R: {}, have: {}, pend: {}, seq: {}, dec: {}, fly: {},
-  base: null, status: 'off', err: '', last: null, t: null, busy: false, again: false, off: false};
+  base: null, status: 'off', err: '', last: null, t: null, busy: false, again: false, off: false, hold: 0};
 const syGet = () => { try { return JSON.parse(localStorage.getItem(SYK) || 'null'); } catch(e){ return null; } };
 const sySet = o => { try { if (o) localStorage.setItem(SYK, JSON.stringify(o)); else localStorage.removeItem(SYK); } catch(e){} };
 const syBase = () => { if (!SY.base){ try { SY.base = JSON.parse(localStorage.getItem(SYB) || 'null'); } catch(e){} SY.base = SY.base || {}; SY.base.ops = SY.base.ops || {}; SY.base.p = SY.base.p || {}; } return SY.base; };
+const syOn = () => { const g = syGet(); return !!(g && g.cfg && g.on); };
 const syBaseSave = () => { try { localStorage.setItem(SYB, JSON.stringify(SY.base)); } catch(e){} };
 /* empreinte courte d'un objet (FNV-1a) : sert à savoir si quelque chose a changé depuis la dernière synchronisation */
 function hsh(s){ let h = 0x811c9dc5, g = 5381; for (let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); h ^= c; h = Math.imul(h, 16777619); g = (Math.imul(g, 33) + c) | 0; } return (h >>> 0).toString(36) + (g >>> 0).toString(36) + ':' + s.length; }
@@ -2166,7 +2173,7 @@ async function enc(key, obj){ const iv = crypto.getRandomValues(new Uint8Array(1
 async function dec(key, doc){ const p = await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(doc.iv)}, key, unb64(doc.c)); return JSON.parse(new TextDecoder().decode(p)); }
 /* la clé dérivée est gardée sur l'appareil (non exportable) pour ne pas retaper la phrase à chaque fois */
 async function keyStore(k){ try { const d = await idb(); const t = d.transaction('h', 'readwrite'); if (k) t.objectStore('h').put(k, 'synckey'); else t.objectStore('h').delete('synckey'); } catch(e){} }
-async function keyLoad(){ try { const d = await Promise.race([idb(), new Promise((_, r) => setTimeout(() => r(0), 2500))]); return await new Promise(res => { const q = d.transaction('h').objectStore('h').get('synckey'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch(e){ return null; } }
+async function keyLoad(){ try { const d = await Promise.race([idb(), new Promise((_, r) => setTimeout(() => r(0), 8000))]); return await new Promise(res => { const q = d.transaction('h').objectStore('h').get('synckey'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch(e){ return null; } }
 /* ---- Firebase (chargé seulement si la synchronisation est configurée) ---- */
 function loadJs(src){ return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('net')); document.head.appendChild(s); }); }
 async function fbLoad(){ if (window.firebase && firebase.firestore) return;
@@ -2177,12 +2184,15 @@ function parseCfg(txt){ const o = {}; for (const k of ['apiKey', 'authDomain', '
 const ROOT = () => SY.db.collection('u').doc(SY.user.uid);
 async function syInit(){
   SY.cfg = (syGet() || {}).cfg || null; if (!SY.cfg) return;
-  SY.status = 'load'; updSaved();
-  try { await fbLoad(); } catch(e){ SY.status = 'offline'; SY.err = 'Impossible de joindre le service de synchronisation (pas de réseau ?). Tes saisies restent sur cet appareil.'; updSaved(); setTimeout(syInit, 30000); return; }
+  if (SY.loading || S.asleep) return; SY.status = 'load'; updSaved();
+  SY.loading = true; try { await fbLoad(); } catch(e){ SY.loading = false; SY.status = 'offline'; SY.err = 'Impossible de joindre le service de synchronisation (pas de réseau ?). Tes saisies restent sur cet appareil.'; updSaved(); clearTimeout(SY.rt); SY.rt = setTimeout(syInit, 30000); return; }
+  SY.loading = false;
   if (!SY.app){ SY.app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(SY.cfg); SY.auth = firebase.auth(); SY.db = firebase.firestore();
     try { await SY.db.enablePersistence({synchronizeTabs: true}); } catch(e){}
-    SY.auth.onAuthStateChanged(async u => { SY.user = u || null; SY.meta = undefined; if (!u){ syStop(); SY.status = 'login'; updSaved(); render(); return; }
-      SY.key = SY.key || await keyLoad(); if (!SY.key){ SY.status = 'phrase'; updSaved(); render(); return; } syAttach(); }); }
+    SY.auth.onAuthStateChanged(async u => { if (S.asleep) return; SY.user = u || null; SY.meta = undefined; if (!u){ syStop(); SY.status = 'login'; updSaved(); render(); return; }
+      SY.key = SY.key || await keyLoad();
+      if (SY.key && await syCheckKey(SY.key) === false){ SY.key = null; await keyStore(null); sySet(Object.assign(syGet() || {}, {on: false})); }
+      if (!SY.key){ SY.status = 'phrase'; updSaved(); render(); return; } if (!syOn()) sySet(Object.assign(syGet() || {}, {on: true})); syAttach(); }); }
 }
 function syStop(){ for (const u of SY.unsub) try { u(); } catch(e){} SY.unsub = []; SY.R = {}; SY.have = {}; SY.pend = {}; SY.dec = {}; }
 const syOff = () => navigator.onLine === false || SY.off;
@@ -2192,11 +2202,14 @@ function syAttach(){
   syStop(); SY.status = 'sync'; updSaved();
   const fail = e => { SY.status = 'err'; SY.err = e && e.code === 'permission-denied' ? 'Accès refusé par Firebase : vérifie les règles de sécurité (étape 2 du guide).' : 'Synchronisation interrompue : ' + ((e && e.message) || 'erreur inconnue'); updSaved(); render(); };
   const listen = col => ROOT().collection(col).onSnapshot({includeMetadataChanges: true}, async snap => {
-    const my = SY.seq[col] = (SY.seq[col] || 0) + 1, cache = SY.dec[col] = SY.dec[col] || {}, next = {};
+    const my = SY.seq[col] = (SY.seq[col] || 0) + 1, cache = SY.dec[col] = SY.dec[col] || {}, next = {}; let bad = 0;
     for (const d of snap.docs){ const x = d.data(), c = cache[d.id];
       if (c && c.iv === x.iv){ next[c.k] = c; continue; }
-      try { const o = await dec(SY.key, x), k = col === 'ops' ? (o.d && o.d.id) : d.id; if (k == null) continue; next[k] = cache[d.id] = {iv: x.iv, k, v: o.d, h: hsh(JSON.stringify(o.d))}; } catch(e){ /* illisible (autre clé) : ignoré */ } }
+      if (col === 'p' && /^__/.test(d.id)) continue;
+      try { const o = await dec(SY.key, x), k = col === 'ops' ? (o.d && o.d.id) : d.id; if (k == null || /^__/.test(k)) continue; next[k] = cache[d.id] = {iv: x.iv, k, v: o.d, h: hsh(JSON.stringify(o.d))}; } catch(e){ bad++; } }
     if (my !== SY.seq[col]) return;   /* un instantané plus récent est arrivé pendant le déchiffrement */
+    /* une donnée illisible ne doit jamais être prise pour une suppression : on ne touche à rien */
+    if (bad){ SY.status = 'err'; SY.err = 'Une partie de tes données en ligne ne se déchiffre pas sur cet appareil. Par sécurité, rien n\'est modifié. Déconnecte cet appareil (bouton ci-dessous), puis reconnecte-le avec ta phrase secrète.'; SY.have[col] = false; updSaved(); render(); return; }
     SY.R[col] = next; SY.pend[col] = snap.metadata.hasPendingWrites;
     if (!snap.metadata.fromCache || Object.keys(syBase()[col]).length) SY.have[col] = true;
     syReconcile(); }, fail);
@@ -2208,12 +2221,16 @@ function syPlace(op){ for (const b in S.buckets){ const i = S.buckets[b].findInd
 function syDrop(id){ for (const b in S.buckets) S.buckets[b] = S.buckets[b].filter(o => o.id !== id); }
 const SIDES = {
   ops: {L: syLocalOps, put: v => syPlace(JSON.parse(JSON.stringify(v))), drop: id => syDrop(id)},
-  p: {L: () => { const m = {}; for (const k in S.prof) if (k !== 'ui') m[k] = S.prof[k]; return m; }, put: (v, k) => { S.prof[k] = JSON.parse(JSON.stringify(v)); }, drop: k => { delete S.prof[k]; }}
+  p: {L: () => { const m = {}; for (const k in S.prof) if (k !== 'ui' && !/^__/.test(k)) m[k] = S.prof[k]; return m; }, put: (v, k) => { S.prof[k] = JSON.parse(JSON.stringify(v)); }, drop: k => { delete S.prof[k]; }}
 };
+/* ne pas réafficher l'écran sous les doigts : si une case est en cours de saisie, on attend qu'elle soit quittée */
+function syRender(){ const a = document.activeElement;
+  if (a && a.closest && a.closest('#app') && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)){ if (!SY.rq){ SY.rq = true; a.addEventListener('blur', () => { SY.rq = false; setTimeout(render, 0); }, {once: true}); } return; }
+  render(); }
 const syncSoon = () => { if (!SY.key || !SY.user) return; clearTimeout(SY.t); SY.t = setTimeout(syReconcile, 500); };
-function syStat(sending){ const was = SY.status; SY.status = syOff() ? 'offline' : (sending || SY.pend.ops || SY.pend.p) ? 'sync' : 'ok'; if (SY.status === 'ok' && (was !== 'ok' || !SY.last)) SY.last = new Date(); updSaved(); }
+function syStat(sending){ if (SY.status === 'err' && Date.now() < SY.hold) return; const was = SY.status; SY.status = syOff() ? 'offline' : (sending || SY.pend.ops || SY.pend.p) ? 'sync' : 'ok'; if (SY.status === 'ok' && (was !== 'ok' || !SY.last)) SY.last = new Date(); updSaved(); }
 async function syReconcile(){
-  if (!SY.key || !SY.user || !SY.have.ops || !SY.have.p || !S.prof) return;
+  if (!SY.key || !SY.user || !SY.have.ops || !SY.have.p || !S.prof || S.asleep) return;
   if (SY.busy){ SY.again = true; return; } SY.busy = true;
   try {
     const B = syBase(), W = []; let changed = false;
@@ -2222,49 +2239,64 @@ async function syReconcile(){
       for (const id of new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(Bc)])){
         const l = id in L ? hsh(JSON.stringify(L[id])) : null, b = Bc[id] || null; let r = R[id] ? R[id].h : null;
         if (id in F){ if (F[id] === r) delete F[id]; else r = F[id]; }   /* mon propre envoi pas encore revenu : on le considère comme en ligne */
-        if (l === r){ if (l) Bc[id] = l; else delete Bc[id]; continue; }
+        if (l === r){ if (!SY.pend[col]){ if (l) Bc[id] = l; else delete Bc[id]; } continue; }   /* point commun enregistré seulement une fois confirmé par le serveur */
         if (l === b || (!l && r !== b)){   /* changé seulement en ligne, ou effacé ici mais modifié ailleurs : on prend la version en ligne */
           if (r && R[id] && R[id].h === r){ sd.put(R[id].v, id); Bc[id] = r; changed = true; }
           else if (!r){ sd.drop(id); delete Bc[id]; changed = true; }
           continue; }
         /* changé seulement ici, ou des deux côtés (la modification faite sur cet appareil l'emporte) : on envoie */
-        W.push([col, id, l ? L[id] : null]); if (l){ Bc[id] = l; F[id] = l; } else { delete Bc[id]; F[id] = null; }
+        if (Date.now() < SY.hold) continue;   /* envoi refusé il y a peu : on réessaie plus tard */
+        W.push([col, id, l ? L[id] : null]); F[id] = l || null;
       }
     }
     syBaseSave();
-    if (changed){ persistLocalOnly(); fileWriteSoon(); S.gate = null; render(); }
+    if (changed){ persistLocalOnly(); fileWriteSoon(); S.gate = null; syRender(); }
     for (let i = 0; i < W.length; i += 400){
       const bt = SY.db.batch();
       for (const [col, id, v] of W.slice(i, i + 400)){ const ref = ROOT().collection(col).doc(syDoc(id)); if (v == null) bt.delete(ref); else bt.set(ref, await enc(SY.key, {d: v})); }
-      bt.commit().then(() => syncSoon()).catch(e => { SY.status = 'err'; SY.err = 'Envoi refusé : ' + ((e && e.message) || ''); updSaved(); });
+      const part = W.slice(i, i + 400);
+      bt.commit().then(() => syncSoon()).catch(e => { for (const [c2, id2] of part) if (SY.fly[c2]) delete SY.fly[c2][id2]; SY.hold = Date.now() + 30000; setTimeout(syncSoon, 31000);
+        SY.status = 'err'; SY.err = e && e.code === 'permission-denied' ? 'Envoi refusé par Firebase : vérifie les règles de sécurité.' : 'Envoi refusé : ' + ((e && e.message) || 'erreur inconnue') + '. Nouvel essai dans 30 secondes.'; updSaved(); render(); });
     }
     syStat(W.length > 0);
   } finally { SY.busy = false; if (SY.again){ SY.again = false; setTimeout(syReconcile, 50); } }
 }
-window.addEventListener('online', () => { SY.off = false; if (SY.key){ syStat(true); syncSoon(); } });
+window.addEventListener('online', () => { SY.off = false; if (SY.cfg && !SY.app) syInit(); if (SY.key){ syStat(true); syncSoon(); } });
 window.addEventListener('offline', () => { SY.off = true; if (SY.key) syStat(); });
 /* ---- compte, phrase secrète ---- */
 const authMsg = e => ({'auth/invalid-email': 'Adresse e-mail invalide.', 'auth/email-already-in-use': 'Un compte existe déjà avec cette adresse : utilise « Me connecter ».', 'auth/weak-password': 'Mot de passe trop court (6 caractères minimum).',
   'auth/wrong-password': 'E-mail ou mot de passe incorrect.', 'auth/invalid-credential': 'E-mail ou mot de passe incorrect.', 'auth/invalid-login-credentials': 'E-mail ou mot de passe incorrect.', 'auth/user-not-found': 'E-mail ou mot de passe incorrect.',
   'auth/too-many-requests': 'Trop d\'essais : patiente quelques minutes.', 'auth/network-request-failed': 'Pas de réseau : réessaie quand tu es connecté.', 'auth/operation-not-allowed': 'La connexion par e-mail n\'est pas activée dans Firebase (étape 2 du guide).'}[e && e.code] || ('Erreur : ' + ((e && e.message) || 'inconnue')));
-async function syMeta(){ const d = await ROOT().collection('k').doc('meta').get({source: 'server'}).catch(() => ROOT().collection('k').doc('meta').get()); return d.exists ? d.data() : null; }
+/* la clé gardée sur cet appareil correspond-elle bien au compte connecté ? (true / false / null = impossible à vérifier hors ligne) */
+async function syCheckKey(key){
+  const ref = ROOT().collection('k').doc('meta'); let d = null, srv = true;
+  try { d = await Promise.race([ref.get({source: 'server'}), new Promise((_, r) => setTimeout(() => r(0), 8000))]); }
+  catch(e){ srv = false; try { d = await ref.get({source: 'cache'}); } catch(e2){ return null; } }
+  if (!d || !d.exists) return srv ? false : null;
+  try { const t = await dec(key, d.data().check); return t.d === 'mon-budget-ok'; } catch(e){ return false; } }
+/* « pas encore de phrase » ne se décide qu'avec la réponse du serveur : sinon on risquerait d'en créer une seconde */
+async function syMeta(){ const ref = ROOT().collection('k').doc('meta');
+  try { const d = await ref.get({source: 'server'}); return d.exists ? d.data() : null; }
+  catch(e){ const d = await ref.get({source: 'cache'}); if (d && d.exists) return d.data(); throw new Error('hors ligne'); } }
 /* première fois : crée la phrase secrète (le « sel » et un témoin chiffré sont stockés, jamais la phrase) */
 async function syCreatePhrase(pass){
+  const ex = await ROOT().collection('k').doc('meta').get({source: 'server'});
+  if (ex.exists) throw new Error('une phrase secrète existe déjà pour ce compte. Recharge la page, puis tape-la');
   const salt = b64(crypto.getRandomValues(new Uint8Array(16))), key = await deriveKey(pass, salt, 600000), check = await enc(key, {d: 'mon-budget-ok'});
   await ROOT().collection('k').doc('meta').set({v: 1, kdf: 'PBKDF2-SHA256', it: 600000, salt, check});
-  SY.key = key; await keyStore(key); SY.base = {ops: {}, p: {}}; syBaseSave(); SY.fly = {}; syAttach();
+  SY.key = key; await keyStore(key); sySet(Object.assign(syGet() || {}, {on: true})); SY.base = {ops: {}, p: {}}; syBaseSave(); SY.fly = {}; syAttach();
 }
 /* appareil suivant : vérifie la phrase grâce au témoin, puis remplace les comptes de l'appareil par ceux du compte en ligne */
 async function syUnlock(pass, meta){
   const key = await deriveKey(pass, meta.salt, meta.it); try { const t = await dec(key, meta.check); if (t.d !== 'mon-budget-ok') throw 0; } catch(e){ return false; }
   const snap = await ROOT().collection('p').get(), pr = {}, bp = {};
   for (const d of snap.docs){ try { const v = (await dec(key, d.data())).d; pr[d.id] = v; bp[d.id] = hsh(JSON.stringify(v)); } catch(e){} }
-  SY.key = key; await keyStore(key); SY.fly = {};
+  SY.key = key; await keyStore(key); sySet(Object.assign(syGet() || {}, {on: true})); SY.fly = {};
   if (Object.keys(pr).length){ const ui = S.prof && S.prof.ui; if (ui) pr.ui = ui; S.prof = pr; S.buckets = {}; S.gate = null; SY.base = {ops: {}, p: bp}; }   /* compte déjà rempli : il remplace ce qu'il y a ici */
   else SY.base = {ops: {}, p: {}};
   syBaseSave(); persistLocalOnly(); syAttach(); return true;
 }
-async function syLogout(wipe){ syStop(); SY.key = null; SY.fly = {}; await keyStore(null); SY.base = {ops: {}, p: {}}; syBaseSave(); try { await SY.auth.signOut(); } catch(e){}
+async function syLogout(wipe){ syStop(); SY.key = null; SY.fly = {}; await keyStore(null); sySet(Object.assign(syGet() || {}, {on: false})); SY.base = {ops: {}, p: {}}; syBaseSave(); try { await SY.auth.signOut(); } catch(e){}
   if (wipe){ S.buckets = {}; S.prof = null; persistLocalOnly(); } SY.meta = undefined; SY.status = 'login'; render(); }
 function syText(){
   if (!SY.cfg) return '';
@@ -2287,7 +2319,7 @@ function syGuide(){
     <p>Une seule fois, environ 15 minutes. Ensuite, tes comptes sont les mêmes partout, et <strong>chiffrés avec une phrase secrète que toi seul connais</strong> : le service qui les stocke ne voit que des données illisibles.</p>
     <h3>1. Mettre l'application en ligne (GitHub, gratuit)</h3>
     <ol class="gsteps"><li>Crée un compte sur <strong>github.com</strong>.</li><li>Bouton <strong>New</strong> (nouveau dépôt) → nom : <strong>mon-budget</strong>, laisse « Public » → <strong>Create repository</strong>.</li>
-      <li>Sur ton ordinateur, fais une copie de <strong>mon-budget.html</strong> et renomme la copie <strong>index.html</strong>.</li><li>Sur GitHub : lien <strong>uploading an existing file</strong> → dépose index.html → <strong>Commit changes</strong>.</li>
+      <li>Sur ton ordinateur, fais une copie de <strong>mon-budget.html</strong> et renomme la copie <strong>index.html</strong>.</li><li>Sur GitHub : lien <strong>uploading an existing file</strong> (ou bouton <strong>Add file</strong> → <strong>Upload files</strong>) → dépose <strong>index.html</strong> et <strong>sw.js</strong> (ce second fichier permet d'ouvrir l'appli sans réseau) → <strong>Commit changes</strong>.</li>
       <li><strong>Settings</strong> → <strong>Pages</strong> → Branch : <strong>main</strong> → <strong>Save</strong>. Une à deux minutes plus tard, ton adresse s'affiche : <strong>https://ton-pseudo.github.io/mon-budget/</strong></li></ol>
     <p class="tiny muted">La page en ligne ne contient que l'application, jamais tes comptes.</p>
     <h3>2. Créer l'espace de stockage (Firebase, gratuit)</h3>
@@ -2295,12 +2327,28 @@ function syGuide(){
       <li>Menu <strong>Authentication</strong> → Commencer → <strong>Adresse e-mail/Mot de passe</strong> → Activer → Enregistrer.</li>
       <li>Menu <strong>Firestore Database</strong> → Créer une base de données → emplacement en Europe (par ex. <strong>europe-west9, Paris</strong>) → mode <strong>production</strong> → Créer.</li>
       <li>Onglet <strong>Règles</strong> : remplace tout le texte par celui-ci, puis <strong>Publier</strong>. Il interdit à quiconque d'autre que toi de lire ou d'écrire.<pre class="rules" id="rules">${esc(RULES)}</pre><button class="btn ghost" data-act="copyrules">Copier les règles</button></li>
-      <li>Roue dentée → <strong>Paramètres du projet</strong> → « Vos applications » → icône <strong>&lt;/&gt;</strong> (Web) → nom : mon-budget → Enregistrer. Copie le bloc <strong>firebaseConfig</strong> qui s'affiche.</li></ol>
+      <li>Page d'accueil du projet → icône <strong>&lt;/&gt;</strong> (Web) ; sinon roue dentée → <strong>Paramètres du projet</strong> → tout en bas, « Vos applications » → <strong>&lt;/&gt;</strong>. Nom : mon-budget, ne coche pas Hosting → <strong>Enregistrer l'application</strong>. Sur l'écran « Ajouter le SDK Firebase », copie <strong>tout le code</strong> (icône Copier de l'encadré) : l'application y trouvera seule ce qu'il lui faut.</li>
+      <li>Une fois connecté ici : Réglages → Ordinateur + téléphone → <strong>Réserver l'espace à mon compte</strong>, et colle les règles proposées à la place de celles de l'étape 4.</li></ol>
     <h3>3. Relier l'application</h3>
-    ${ONLINE() ? `<p class="small">Colle ici le bloc firebaseConfig (tout le bloc, entre les accolades, convient) :</p><textarea id="sycfg" rows="6" style="width:100%;font:.8125rem/1.4 ui-monospace,monospace" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };"></textarea>
+    ${ONLINE() ? `<p class="small">Colle ici tout le code copié à l'étape 2.5 :</p><textarea id="sycfg" rows="6" style="width:100%;font:.8125rem/1.4 ui-monospace,monospace" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };"></textarea>
       <button class="btn wide" data-act="sycfg" style="margin-top:.5rem">Enregistrer et continuer</button>`
       : `<p class="small">${em('👉 ')}Cette étape se fait dans <strong>l'application en ligne</strong> (ton adresse github.io, ouverte avec Chrome), pas dans le fichier de ton ordinateur. Là-bas : écran d'accueil → <strong>J'ai déjà mes comptes</strong> → choisis <strong>mon-budget-donnees.json</strong>, puis Réglages → Ordinateur + téléphone.</p>`}`);
 }
+function syLockSheet(){
+  const uid = SY.user ? SY.user.uid : '', R2 = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /u/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid && uid == '${uid}';
+    }
+  }
+}`;
+  openSheet(`<div class="spread"><h2>${em('🔐 ')}Espace réservé</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
+    <p class="small">Aujourd'hui, n'importe qui connaissant l'adresse de ton espace pourrait s'y créer un compte (sans jamais voir tes données) et y stocker les siennes. Ces règles réservent l'espace à <strong>ton seul compte</strong>. Elles contiennent déjà ton identifiant : rien à modifier.</p>
+    <ol class="gsteps"><li>Touche <strong>Copier les règles</strong>.</li><li>Console Firebase → <strong>Firestore Database</strong> → onglet <strong>Règles</strong>.</li><li>Sélectionne tout le texte (Ctrl + A), colle (Ctrl + V), puis <strong>Publier</strong>.</li></ol>
+    <pre class="rules" id="rules2">${esc(R2)}</pre><button class="btn wide" data-act="copyrules2">Copier les règles</button>
+    <p class="tiny muted" style="margin-top:.5rem">Si un jour tu changes de compte de synchronisation, reviens ici : les règles devront être recopiées.</p>`);
+  SY.rules2 = R2; }
 function sySheetAdd(){
   const link = location.href.split('#')[0] + '#sync=' + btoa(unescape(encodeURIComponent(JSON.stringify(SY.cfg)))).replace(/=+$/, '');
   openSheet(`<div class="spread"><h2>${em('📲 ')}Ajouter un appareil</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
@@ -2335,11 +2383,11 @@ function syForm(){
   }
   if (!SY.user) return `<p class="small">${esc(SY.err || syText())}</p><button class="btn ghost" data-act="syretry">Réessayer</button>`;
   return `<p class="small">${esc(syText())}${SY.status === 'err' && SY.err ? ' — ' + esc(SY.err) : ''}</p>
-    <p class="small">Compte : <strong>${esc((SY.user && SY.user.email) || '')}</strong>. Tes comptes sont chiffrés sur cet appareil avant d'être envoyés : le service qui les stocke ne peut pas les lire.</p>
-    <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn" data-act="syadd">Ajouter un appareil</button><button class="btn ghost" data-act="sylogout">Déconnecter cet appareil</button></div>`;
+    <p class="small">Compte : <strong>${esc((SY.user && SY.user.email) || '')}</strong> · espace <strong>${esc((SY.cfg || {}).projectId || '')}</strong>. Tes comptes sont chiffrés sur cet appareil avant d'être envoyés : le service qui les stocke ne peut pas les lire.</p>
+    <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn" data-act="syadd">Ajouter un appareil</button><button class="btn ghost" data-act="sylock">Réserver l'espace à mon compte</button><button class="btn ghost" data-act="sylogout">Déconnecter cet appareil</button></div>`;
 }
 /* premier écran sur un appareil qui arrive par le lien « Ajouter un appareil » */
-function syJoinView(){ return `<section class="card" style="max-width:34rem;margin:1.5rem auto"><h1>${em('📲 ')}Retrouver mes comptes</h1>${syForm()}
+function syJoinView(){ const pj = ((SY.cfg || (syGet() || {}).cfg) || {}).projectId || ''; return `<section class="card" style="max-width:34rem;margin:1.5rem auto"><h1>${em('📲 ')}Retrouver mes comptes</h1><p class="tiny muted" style="margin-top:-.25rem">Espace de stockage : <strong>${esc(pj)}</strong>. Si ce nom ne te dit rien, n'entre ni ton e-mail ni ta phrase.</p>${syForm()}
   <p class="tiny muted" style="margin-top:1.25rem">Tu préfères utiliser l'application sur cet appareil seulement ? <button class="link small" data-act="sycfgoff">Continuer sans synchronisation</button></p></section>`; }
 async function syAct(a, b){
   const v = id => (($('#' + id) || {}).value || '').trim(); SY.err = '';
@@ -2347,8 +2395,8 @@ async function syAct(a, b){
   if (a === 'copyrules'){ try { await navigator.clipboard.writeText(RULES); toast('Règles copiées.'); } catch(e){ toast('Sélectionne le texte et copie-le.'); } return true; }
   if (a === 'copylink'){ const t = $('#sylink'); try { await navigator.clipboard.writeText(t.value); toast('Lien copié : envoie-le-toi.'); } catch(e){ t.select(); toast('Lien sélectionné : copie-le.'); } return true; }
   if (a === 'sycfg'){ const c = parseCfg(v('sycfg')); if (!c){ toast('Je ne trouve pas apiKey, projectId et appId dans ce texte : recopie tout le bloc firebaseConfig.'); return true; }
-    sySet({cfg: c}); closeSheet(); openSec = 'sync'; view = 'settings'; render(); syInit(); return true; }
-  if (a === 'sycfgoff'){ ask('Arrêter la synchronisation sur cet appareil ?', 'Tes comptes restent sur cet appareil. Ton compte en ligne n\'est pas supprimé.', 'Arrêter', async () => { try { if (SY.auth) await SY.auth.signOut(); } catch(e){} syStop(); SY.key = null; await keyStore(null); sySet(null); SY.cfg = null; SY.status = 'off'; render(); }); return true; }
+    sySet({cfg: c}); closeSheet(); if (SY.app){ location.reload(); return true; } openSec = 'sync'; view = 'settings'; render(); syInit(); return true; }
+  if (a === 'sycfgoff'){ ask('Arrêter la synchronisation sur cet appareil ?', 'Tes comptes restent sur cet appareil. Ton compte en ligne n\'est pas supprimé.', 'Arrêter', async () => { try { if (SY.auth) await SY.auth.signOut(); } catch(e){} syStop(); SY.key = null; await keyStore(null); sySet(null); SY.cfg = null; SY.status = 'off'; SY.base = null; try { localStorage.removeItem(SYB); } catch(e){} render(); }); return true; }
   if (a === 'sylogin' || a === 'sysignup'){ const em2 = v('syem'), pw = ($('#sypw') || {}).value || ''; if (!em2 || !pw){ SY.err = 'Indique ton e-mail et ton mot de passe.'; render(); return true; }
     sySet(Object.assign(syGet() || {}, {email: em2}));
     try { if (a === 'sysignup') await SY.auth.createUserWithEmailAndPassword(em2, pw); else await SY.auth.signInWithEmailAndPassword(em2, pw); } catch(e){ SY.err = authMsg(e); render(); } return true; }
@@ -2362,17 +2410,40 @@ async function syAct(a, b){
     const go = async () => { toast('Vérification…'); const ok = await syUnlock(p1, SY.meta); if (!ok){ SY.err = 'Phrase secrète incorrecte.'; render(); return; } SY.meta = undefined; toast(em('🔓 ') + 'Comptes déverrouillés.'); render(); };
     go(); return true; }
   if (a === 'syretry'){ syInit(); render(); return true; }
+  if (a === 'sylock'){ syLockSheet(); return true; }
+  if (a === 'copyrules2'){ try { await navigator.clipboard.writeText(SY.rules2 || ''); toast('Règles copiées : colle-les dans Firebase, puis Publier.'); } catch(e){ toast('Sélectionne le texte et copie-le.'); } return true; }
   if (a === 'syadd'){ sySheetAdd(); return true; }
   if (a === 'sylogout'){ ask('Déconnecter cet appareil ?', 'Tes comptes en ligne ne bougent pas. Sur cet appareil, il faudra te reconnecter et retaper ta phrase secrète.', 'Déconnecter', () => syLogout(false)); return true; }
   return false;
 }
 /* lien « Ajouter un appareil » : la configuration arrive dans l'adresse (après #, jamais envoyée au serveur) */
+/* Deux onglets ouverts sur Mon budget écriraient chacun leur version : le plus récent prend la main, les autres se mettent en pause. */
+const TAB = uid(); let tabCh = null;
+try { tabCh = new BroadcastChannel('monbudget-onglet'); tabCh.onmessage = e => { if (e.data && e.data.t === 'hi' && e.data.id !== TAB && !S.asleep){ S.asleep = true; try { syStop(); } catch(x){} clearTimeout(fileT); render(); } }; tabCh.postMessage({t: 'hi', id: TAB}); } catch(e){}
+/* ouverture sans réseau : petit fichier sw.js à côté de index.html (s'il est absent, rien ne change) */
+try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || /[?&]swtest/.test(location.search))) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch(e){}
+let newVer = null, verT = 0;
+async function verCheck(){
+  if (!/^https?:$/.test(location.protocol) || S.asleep || Date.now() - verT < 600000) return; verT = Date.now();
+  try { const u = new URL(location.href); u.hash = ''; u.searchParams.set('v', Date.now()); const t = await (await fetch(u, {cache: 'no-store'})).text(); const m = t.match(/const APPVER = '([^']+)'/);
+    if (m && m[1] !== APPVER && m[1] > APPVER){ newVer = m[1]; render(); } } catch(e){} }
+function verApply(){ const u = new URL(location.href); u.hash = ''; u.searchParams.set('maj', Date.now()); location.replace(u); }
+(function(){ const u = new URL(location.href); if (u.searchParams.has('maj') || u.searchParams.has('v')){ u.searchParams.delete('maj'); u.searchParams.delete('v'); history.replaceState(null, '', u.pathname + u.search + location.hash); } })();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verCheck(); });
+setTimeout(verCheck, 4000); setInterval(verCheck, 3600000);
 function syHash(){ const m = location.hash.match(/^#sync=([A-Za-z0-9+/_-]+)/); if (!m) return false; let got = false;
-  try { const c = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.apiKey && c.projectId){ sySet(Object.assign(syGet() || {}, {cfg: c})); got = true; } } catch(e){}
+  try { const c = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))))), cur = (syGet() || {}).cfg;
+    const okc = c && typeof c === 'object' && ['apiKey', 'projectId', 'appId'].every(k => typeof c[k] === 'string' && /^[\w:.\-]{3,120}$/.test(c[k]));
+    if (okc){ const clean = {}; for (const k of ['apiKey', 'authDomain', 'projectId', 'appId', 'storageBucket', 'messagingSenderId']) if (typeof c[k] === 'string') clean[k] = c[k].slice(0, 200);
+      /* un lien ne remplace jamais en silence un espace déjà relié : il pourrait venir de quelqu'un d'autre */
+      if (cur && cur.projectId !== clean.projectId) SY.ask = clean; else if (!cur){ sySet(Object.assign(syGet() || {}, {cfg: clean})); got = true; } } } catch(e){}
   history.replaceState(null, '', location.pathname + location.search); return got; }
 syHash();
+function syAskCfg(){ const c = SY.ask; if (!c || !S.ready) return; SY.ask = null;
+  ask('Changer d\'espace de stockage ?', 'Ce lien veut relier Mon budget à un autre espace (« ' + c.projectId + ' ») que le tien (« ' + ((syGet() || {}).cfg || {}).projectId + ' »). Si tu n\'as pas créé cet espace toi-même, refuse : quelqu\'un pourrait chercher à récupérer tes comptes.', 'Oui, c\'est mon nouvel espace', async () => {
+    try { if (SY.auth) await SY.auth.signOut(); } catch(e){} SY.key = null; await keyStore(null); sySet({cfg: c}); SY.base = null; try { localStorage.removeItem(SYB); } catch(e){} location.reload(); }); }
 /* lien ouvert alors que l'application est déjà affichée dans cet onglet */
-window.addEventListener('hashchange', () => { if (syHash() && S.ready){ syInit(); render(); } });
+window.addEventListener('hashchange', () => { if (syHash() && S.ready){ syInit(); render(); } else syAskCfg(); });
 
 /* ---------- navigation ---------- */
 let view = 'today', opsKey = null, setupStep = 0, opsF = 'all';
@@ -2383,6 +2454,7 @@ window.addEventListener('hashchange', () => { const h = location.hash.slice(1); 
 function render(){ { const bf = document.getElementById('bootfail'); if (bf && S.ready) bf.hidden = true; } RN++;
   const app = $('#app');
   document.querySelectorAll('[data-go]').forEach(b => b.setAttribute('aria-current', b.dataset.go === view ? 'page' : 'false'));
+  if (S.asleep){ $('#fab').hidden = true; document.body.classList.add('nofab'); app.innerHTML = `<section class="card" style="max-width:34rem;margin:1.5rem auto"><h1>${em('⏸️ ')}En pause</h1><p>Mon budget est ouvert dans une autre fenêtre ou un autre onglet de ce navigateur. Pour ne rien mélanger, celui-ci s'est mis en pause.</p><button class="btn" data-act="wake">Utiliser plutôt cette fenêtre</button></section>`; return; }
   if (!S.ready){ app.innerHTML = '<p class="muted">Chargement de tes comptes…' + (S.slow ? ' La connexion est lente, patiente encore un peu.' : '') + '</p>'; return; }
   updSaved();
   if (S.mode === 'local' && !SY.key && (SY.cfg || (syGet() || {}).cfg) && (!S.prof || !S.prof.onboarded)){ $('#fab').hidden = true; document.body.classList.add('nofab', 'insetup'); app.innerHTML = syJoinView(); return; }
@@ -2401,7 +2473,8 @@ function render(){ { const bf = document.getElementById('bootfail'); if (bf && S
       : (UI().fsNote && dayDiff(todayISO(), UI().fsNote) < 30 ? '' : '<p class="notice" style="--acc:var(--gold)">' + chip('alert') + '<span class="tx">' + (IS_MOBILE
           ? 'Sur cet appareil, tes comptes sont gardés dans le navigateur, pas dans un fichier. Fais une sauvegarde chaque mois (Réglages → Mes données).'
           : 'Ce navigateur ne sait pas écrire dans un fichier. ' + openWith() + ' En attendant, fais une sauvegarde chaque mois (Réglages → Mes données).') + '</span><button class="btn ghost" data-act="fsnote">Compris</button></p>'))) : (S.dbErr ? '<p class="hint">Connexion perdue : recharge la page pour retrouver tes données.</p>' : '');
-  app.innerHTML = banner + ({today: todayView, ops: opsView, months: monthsView, settings: settingsView}[view])();
+  const upd = newVer ? `<p class="hint row" style="justify-content:space-between;border:2px solid var(--mint)"><span><strong>${em('✨ ')}Une nouvelle version de Mon budget est en ligne.</strong> Rien à retaper : tes comptes, ta connexion et ta phrase secrète restent en place.</span><button class="btn" data-act="upd">Mettre à jour</button></p>` : '';
+  app.innerHTML = upd + banner + ({today: todayView, ops: opsView, months: monthsView, settings: settingsView}[view])();
   if (!S.prof.tourSeen && !tourOn && !$('#sheet').classList.contains('open')){ tourOn = true; setTimeout(() => { if ($('#sheet').classList.contains('open')){ tourOn = false; return; } openTour(0); }, 450); }
 }
 
@@ -2603,10 +2676,14 @@ function settingsView(){
     <label class="f"><span>La paie qui finance ce premier mois est déjà sur mon compte</span><select data-f="paid" data-bool><option value="1" ${p.paid ? 'selected' : ''}>Oui</option><option value="" ${p.paid ? '' : 'selected'}>Non</option></select><small>Oui : elle est dans l'argent de départ, on ne la compte pas deux fois.</small></label>
     <label class="f"><span>Argent minimum à garder</span><input type="text" inputmode="decimal" data-f="min" data-num value="${esc(p.min)}"><small>En dessous, le mois passe en rouge.</small></label>`)}
   ${S.mode === 'local' ? sec('sync', em('📱 ') + 'Ordinateur + téléphone', syForm()) : ''}
-  ${sec('data', 'Mes données', `${S.mode === 'local' && FS ? (fileOK ? `<p class="small">Tes comptes sont enregistrés dans <strong>${esc(fileH.name)}</strong>, à chaque changement. Garde ce fichier dans le même dossier que mon-budget.html.</p>` : '<p class="small"><strong>Tes comptes ne sont pas encore dans un fichier.</strong></p>') + '<div class="row" style="margin-bottom:.875rem"><button class="btn" data-act="asklink">' + (fileOK ? 'Enregistrer ailleurs' : 'Enregistrer dans un fichier') + '</button><button class="btn ghost" data-act="linkopen">Ouvrir un autre fichier</button></div>' : ''}<p class="small">Tes données sont privées : chaque personne qui ouvre cette application a son propre budget, invisible des autres.</p>
+  ${sec('data', 'Mes données', `${S.mode === 'local' && FS && syOn() ? (fileOK ? `<p class="small">Copie de secours automatique dans <strong>${esc(fileH.name)}</strong>, à chaque changement. Tes comptes vivent sur tes appareils et dans ton espace chiffré : ce fichier n'est qu'une copie, jamais relue toute seule. <span class="muted">Il n'est pas chiffré : range-le dans un dossier personnel, pas dans un espace partagé ou professionnel.</span></p><div class="row" style="margin-bottom:.875rem"><button class="btn ghost" data-act="mirrorstop">Arrêter cette copie</button></div>`
+    : fileH ? `<p class="small">Copie de secours dans <strong>${esc(fileH.name)}</strong> : <strong>en pause</strong> (Chrome redemande ton accord à chaque redémarrage).</p><div class="row" style="margin-bottom:.875rem"><button class="btn" data-act="mirrorgo">Reprendre la copie</button><button class="btn ghost" data-act="mirrorstop">Arrêter cette copie</button></div>`
+    : '<p class="small">Tes comptes vivent sur tes appareils et dans ton espace chiffré. Une copie automatique dans un fichier est possible, mais pas nécessaire : une sauvegarde par mois suffit.</p>')
+    : S.mode === 'local' && FS ? (fileOK ? `<p class="small">Tes comptes sont enregistrés dans <strong>${esc(fileH.name)}</strong>, à chaque changement. Garde ce fichier dans le même dossier que mon-budget.html.</p>` : '<p class="small"><strong>Tes comptes ne sont pas encore dans un fichier.</strong></p>') + '<div class="row" style="margin-bottom:.875rem"><button class="btn" data-act="asklink">' + (fileOK ? 'Enregistrer ailleurs' : 'Enregistrer dans un fichier') + '</button><button class="btn ghost" data-act="linkopen">Ouvrir un autre fichier</button></div>' : ''}<p class="small">Tes données sont privées : chaque personne qui ouvre cette application a son propre budget, invisible des autres.</p>
     <div class="row"><button class="btn ghost" data-act="backup">${S.mode === 'local' ? 'Enregistrer une sauvegarde' : 'Copier une sauvegarde'}</button><button class="btn ghost" data-act="restore">Restaurer une sauvegarde</button></div>
     ${S.mode === 'local' ? '<p class="small muted" style="margin-top:.5rem">La sauvegarde est un petit fichier (dans Téléchargements). Garde-le : il permet de tout retrouver sur un autre ordinateur ou après un nettoyage du navigateur.</p><input type="file" id="restfile" accept=".json" hidden>' : ''}
-    <p style="margin-top:.875rem"><button class="link small" data-act="reset">Tout effacer et recommencer</button></p>`)}`;
+    <p style="margin-top:.875rem"><button class="link small" data-act="reset">Tout effacer et recommencer</button></p>`)}
+  <p class="tiny muted" style="margin-top:1.5rem;text-align:center">Mon budget · version ${esc(APPVER)}</p>`;
 }
 
 /* ---------- mise en route (4 étapes) ---------- */
@@ -2989,7 +3066,9 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, p = S.prof;
   if (a === 'close'){ closeSheet(); return; }
-  if (/^sy[a-z]+$|^copy(rules|link)$/.test(a)){ syAct(a, b); return; }
+  if (a === 'wake'){ location.reload(); return; }
+  if (a === 'upd'){ verApply(); return; }
+  if (/^sy[a-z]+$|^copy(rules2?|link)$/.test(a)){ syAct(a, b); return; }
   if (a === 'help'){ openHelp(b.dataset.h); return; }
   if (a === 'news'){ openNews(); render(); return; }
   if (a === 'allacts'){ actsAll = !actsAll; render(); return; }
@@ -3116,6 +3195,8 @@ document.addEventListener('click', e => {
   if (a === 'home'){ UI().home = b.dataset.v; homeMore = false; saveProf(); render(); return; }
   if (a === 'fresh'){ S.gate = ''; S.prof = defaults(); S.buckets = {}; setupStep = 0; render(); return; }
   if (a === 'resume'){ resume(); return; }
+  if (a === 'mirrorgo'){ mirrorResume(); return; }
+  if (a === 'mirrorstop'){ ask('Arrêter la copie dans ce fichier ?', 'Le fichier reste là où il est, mais ne sera plus mis à jour. Tes comptes restent sur tes appareils et dans ton espace chiffré.', 'Arrêter', mirrorStop); return; }
   if (a === 'linkopen'){ linkOpen(); return; }
   if (a === 'linknew'){ linkNew(); return; }
   if (a === 'asklink'){ askLink(); return; }
@@ -3138,7 +3219,8 @@ document.addEventListener('change', e => {
   if (draft && draft.kind === 'fix' && ['fs','fvfrom','ffrom','funtil'].includes(el.id)){ readFix(); if (el.id === 'fvfrom') drawFix(); else { const c = $('#fcal'); if (c) c.innerHTML = fixCal(); } return; }
   if (el.id === 'dd'){ readDraft(); updWhen(); return; }
   if (el.id === 'pstart'){ readDraft(); drawPlan(); return; }
-  if (el.id === 'restfile' && el.files[0]){ el.files[0].text().then(v => { try { const d = JSON.parse(v); if (!d.prof) throw 0; S.prof = d.prof; S.buckets = d.buckets || {}; persistLocal(); render(); toast('Sauvegarde restaurée.'); } catch(err){ toast("Ce fichier n'est pas une sauvegarde valide."); } }); return; }
+  if (el.id === 'restfile' && el.files[0]){ el.files[0].text().then(v => { try { const d = JSON.parse(v); if (!d.prof) throw 0; const go = () => { S.prof = d.prof; S.buckets = d.buckets || {}; persistLocal(); render(); toast('Sauvegarde restaurée.'); };
+      if (SY.key){ const w = d.saved ? new Date(d.saved) : null; ask('Restaurer cette sauvegarde partout ?', 'Elle remplacera tes comptes sur tous tes appareils synchronisés' + (w && !isNaN(w) ? ', tels qu\'ils étaient le ' + w.toLocaleDateString('fr-FR') : '') + '. Ce que tu as noté depuis sera effacé.', 'Restaurer', go); } else go(); el.value = ''; } catch(err){ toast("Ce fichier n'est pas une sauvegarde valide."); } }); return; }
   if (el.id === 'impacc'){ imp.acc = el.value; return; }
   if (el.id === 'impfile' && el.files[0]){ imp.acc = $('#impacc').value; readFile(el.files[0]); return; }
   if (el.dataset.imp === 'keep'){ imp.rows[+el.dataset.i].keep = el.checked; drawImport(); return; }
