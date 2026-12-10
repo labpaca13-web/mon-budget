@@ -266,6 +266,18 @@ details.sec[open]>summary::after{content:"–"}
 .hero{box-shadow:0 1.5rem 3.75rem -1.75rem rgba(95,227,179,.55);position:relative}
 .hero .big{letter-spacing:-.02em}
 .amt.in{color:var(--teal)}
+.amt.mv{color:var(--mut)}
+.mono.mv{background:color-mix(in oklab,var(--mut) 14%,var(--bg))}
+.seg.kinds{flex-wrap:wrap}
+.seg.kinds button{flex:1 1 6.25rem}
+.mvdir{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:.5rem;align-items:center;margin-top:.5rem}
+.mvbox{background:var(--soft);border:1px solid var(--line);border-radius:1rem;padding:.625rem .875rem;min-width:0}
+.mvbox small{display:block;color:var(--mut);font-size:.75rem}
+.mvbox b{display:block;overflow-wrap:anywhere;line-height:1.25}
+.mvsw{width:2.75rem;height:2.75rem;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:1.25rem;cursor:pointer}
+.mvsw:hover{border-color:var(--ink)}
+.mvpair{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;padding:.625rem 0;border-top:1px solid var(--line)}
+.mvpair:first-of-type{border-top:0}
 /* à faire : la liste des actions importantes */
 .todo{margin:0 0 1.125rem}
 .todoh{display:flex;align-items:center;gap:.625rem;margin:2px 0 .625rem;font-family:"Space Grotesk",sans-serif;font-size:1.125rem}
@@ -663,7 +675,7 @@ function curKey(){ const p = P(), t = period().k; if (t < p.start) return p.star
 let C = null;
 function compute(){
   const p = P(), cur = period().k, idx = {};
-  for (const op of allOps()){ if (op.kind === 'move') continue; const k = opMonth(op).k; (idx[k] = idx[k] || []).push(op); }
+  const mvs = {}; for (const op of allOps()){ if (op.kind === 'move'){ const k = keyOf(op.d); (mvs[k] = mvs[k] || []).push(op); continue; } const k = opMonth(op).k; (idx[k] = idx[k] || []).push(op); }
   let bal = p.accounts.reduce((s, a) => s + num(a.bal), 0);
   const months = []; let cal = null;
   for (let i = 0; i < N; i++){
@@ -686,7 +698,7 @@ function compute(){
     const ceil = ceilAt(cal, i);
     if (ceil != null){ let sv = 0; for (const x of cats) if (x.c.save) sv += past ? x.r : Math.max(x.b, x.r); else if (x.c.adv) sv += x.r; exp = sv + (past ? spendReal : Math.max(ceil, spendReal)); spendPlan = ceil; }
     const out = fixed + exp, start = bal; bal += income - out;
-    const m = {k, i, ops, start, income, sal, salReal, salPlan, other, fixed, fixedPaid, fl, cats, spendPlan, spendReal, out, end: bal, first, past, ceil, fixedSave};
+    const m = {k, i, ops, moves: mvs[k] || [], start, income, sal, salReal, salPlan, other, fixed, fixedPaid, fl, cats, spendPlan, spendReal, out, end: bal, first, past, ceil, fixedSave};
     m.st = status(m); months.push(m); if (i === 0) cal = calib(m);
   }
   C = {months, byKey: Object.fromEntries(months.map(m => [m.k, m])), cal};
@@ -825,14 +837,16 @@ function kept(W){
 
 /* ce que j'ai vraiment = ce que la banque affiche − ce qui est déjà payé par carte mais pas encore prélevé */
 function trueBal(){
-  const p = P(), j = J(), t = todayISO(), ops = allOps().filter(o => o.kind !== 'move' && o.acc !== 'cash' && o.d <= t);
+  const p = P(), j = J(), t = todayISO(), ops = allOps().filter(o => o.acc !== 'cash' && o.d <= t);
   const A = {}; for (const a of p.accounts) A[a.id] = {id: a.id, name: a.name, bank: 0, enc: 0, nextD: null, miss: false};
   const acc = o => A[o.acc] ? o.acc : (A[p.defAcc] ? p.defAcc : (p.accounts[0] || {}).id);
   const enc = {}; let encT = 0, nextD = null;
   for (const o of ops){ if (o.kind !== 'out') continue; const dd = debitDate(o); if (dd > t){ const id = acc(o); enc[id] = (enc[id] || 0) + o.amt; encT += o.amt; if (!nextD || dd < nextD) nextD = dd; if (A[id]){ A[id].enc += o.amt; if (!A[id].nextD || dd < A[id].nextD) A[id].nextD = dd; } } }
   const b = j.bank; if (!b || !b.v || !Object.keys(b.v).length) return {enc, encT, nextD, known: false, accs: Object.values(A)};
   for (const id in A){ const v = b.v[id]; if (v == null || v === '') A[id].miss = true; else A[id].bank = num(v); }
-  for (const o of ops){ const id = acc(o); if (!A[id]) continue; if (o.kind === 'in' && o.d > b.d) A[id].bank += o.amt; if (o.kind === 'out'){ const dd = debitDate(o); if (dd > b.d && dd <= t) A[id].bank -= o.amt; } }
+  for (const o of ops){ const id = acc(o); if (!A[id]) continue;
+    if (o.kind === 'move'){ const to = acc({acc: o.to}); if (o.d > b.d && A[to] && to !== id){ A[id].bank -= o.amt; A[to].bank += o.amt; } continue; }   /* virement entre tes comptes : le total ne bouge pas */
+    if (o.kind === 'in' && o.d > b.d) A[id].bank += o.amt; if (o.kind === 'out'){ const dd = debitDate(o); if (dd > b.d && dd <= t) A[id].bank -= o.amt; } }
   for (const f of p.fixed){ const id = accFix(f); if (!A[id]) continue; for (let k = keyOf(b.d); k <= keyOf(t); k = addM(k, 1)){ const v = fixedAmt(f, k); if (!v) continue;
     const due = dueOf(f, k); if (due > b.d && due <= t) A[id].bank -= v; } }
   const accs = Object.values(A).map(a => Object.assign(a, {real: a.bank - a.enc}));
@@ -957,6 +971,7 @@ function heroState(TB){
     const amt = Math.ceil(x.short / 10) * 10, wd = x.when && x.when.d > t ? x.when.d : null;
     return {cls: 'soon', c: 'yellow', word: 'Jaune', title: `de l'argent à déplacer entre tes comptes${wd ? ' avant le ' + d0(wd) : ''}`, AP, focus: x.id,
       why: `au total, tu as de quoi tout payer d'ici ${pay}. Mais « ${esc(x.name)} » n'a que ${E(x.bank)}${x.ev.length ? `, face à ${E(x.ev.reduce((s2, e) => s2 + e.v, 0))} qui vont en partir : ${x.ev.map(e => esc(e.n === 'le prélèvement de ta carte' ? 'ta carte' : e.n) + ' le ' + d0(e.d) + ' (' + E(e.v) + ')').join(', ')}` : ''}. Il lui manquera <b>${E(x.short)}</b>${wd ? ', et il passera sous zéro dès le ' + d0(wd) : ' : il est déjà sous zéro'}.`,
+      mv: src ? {f: src.id, t: x.id, a: amt} : null,
       next: `${em('👉 ')}Vire <b>${E(amt)}</b> de « ${esc(src ? src.name : 'ton autre compte')} » vers « ${esc(x.name)} »${wd ? ' avant le ' + d0(wd) : ' dès que possible'}. Ça ne change pas ton total : ça évite juste un découvert (et ses frais) sur ce compte.${sh.length > 1 ? ' Un autre compte est aussi concerné : regarde le détail ci-dessous.' : ''}` }; }
   const [mk] = moodAfter(after, days), perDay = after / days;
   const title = mk === 'tight' ? 'serré jusqu\'à ta paie' : mk === 'ok' ? 'ça tient jusqu\'à ta paie' : 'belle marge jusqu\'à ta paie';
@@ -984,7 +999,7 @@ function trueHero(TB){
     <div class="big num">${E(TB.real)}</div>
     <p style="margin:0 0 .75rem">${(TB.accs || []).length > 1 ? `${TB.real < 0 ? 'Ce qui te manque' : 'Ton argent'} sur tes ${TB.accs.length} comptes courants (${TB.accs.map(a => esc(a.name)).join(' + ')}), une fois déduit ce que tu as déjà payé par carte. Hors épargne.` : `${TB.real < 0 ? 'Ce qui te manque' : 'Ton argent'} sur « ${esc((TB.accs[0] || {}).name || 'ton compte')} », une fois déduit ce que tu as déjà payé par carte. Hors épargne.`}</p>
     <div class="hstate"><div class="hs-t"><span class="hs-dot ${st.c}" aria-hidden="true"></span><span><strong>${st.word}</strong> · ${st.title.replace(/\.$/, '')}</span></div>
-      <p class="hs-why"><strong>Pourquoi :</strong> ${st.why.replace(/…\./g, '…').replace(/\.\.(?!\.)/g, '.')}</p>${st.next ? `<p class="hs-next">${st.next.replace(/\.\.(?!\.)/g, '.')}</p>` : ''}</div>
+      <p class="hs-why"><strong>Pourquoi :</strong> ${st.why.replace(/…\./g, '…').replace(/\.\.(?!\.)/g, '.')}</p>${st.next ? `<p class="hs-next">${st.next.replace(/\.\.(?!\.)/g, '.')}</p>` : ''}${st.mv ? `<button class="btn" data-act="mvnote" data-f="${esc(st.mv.f)}" data-t="${esc(st.mv.t)}" data-a="${st.mv.a}" style="margin-top:.5rem">${em('🔁 ')}C'est fait : noter ce virement</button>` : ''}</div>
     ${accRowsHero(TB, st).replace(/\.\.(?!\.)/g, '.')}
     ${advLine()}
     <button class="link small" data-act="bank" style="margin-top:.5rem">${TB.age > 3 ? 'Soldes recopiés le ' + fdS(TB.d) + ' : mets-les à jour' : 'Mettre à jour les soldes de ma banque'}</button></div>`;
@@ -1389,8 +1404,12 @@ const HELP = {
     a: [['+', 'noter une dépense ou une rentrée, en 10 secondes.'], ['Tout · Dépenses · Rentrées', 'filtre la liste. Le total de chaque côté s\'affiche sous le bouton.'], ['📋 Coller depuis ma banque', 'une capture d\'écran de ta banque → appui long sur le texte dans Photos → Tout sélectionner → Copier → colle ici. Tu vérifies, l\'application range. Ce qui est déjà noté est écarté.'], ['Importer un relevé de banque', 'ajoute d\'un coup les opérations de ton relevé (CSV ou Excel). Celles déjà notées à la main (même montant, même compte, quelques jours d\'écart) sont décochées : pas de doublon. Deux achats identiques le même jour restent bien deux achats.'], ['Toucher une opération', 'la modifier, la refaire aujourd\'hui ou la supprimer.']],
     i: 'Avec une carte à débit différé et une date d\'arrêté, un achat fait après cette date compte dans le budget du mois suivant : l\'étiquette « compte en … » te le signale.',
     c: 'Note au fil de l\'eau ce que tu peux, et importe ton relevé une fois par mois pour combler les oublis.'},
+  virement: {t: 'Virement entre mes comptes', w: 'Quand tu déplaces de l\'argent d\'un de tes comptes courants à un autre (par exemple du principal vers le quotidien). Une seule saisie : le montant quitte le premier compte et arrive sur le second.',
+    a: [['Depuis / Vers', 'les deux comptes concernés. « Inverser le sens » échange les deux.'], ['Comme d\'habitude ?', 'reprend un virement que tu fais souvent, en un geste.'], ['Regrouper', 'dans Mes opérations, l\'appli repère les virements que tu avais notés en deux fois (une dépense + une rentrée du même montant) et te propose de les fusionner.']],
+    i: 'Ton total ne change pas : un virement n\'est ni une dépense ni une rentrée. Ta semaine, ton budget, tes catégories et ta fin de mois ne bougent pas. Seul le détail compte par compte de « Ce que j\'ai vraiment » change.',
+    c: 'Quand l\'écran d\'accueil te conseille de virer de l\'argent d\'un compte à l\'autre, le bouton « C\'est fait : noter ce virement » le prépare pour toi.'},
   ajout: {t: 'Noter une dépense', w: 'Un montant, une catégorie, un compte, une date. C\'est tout.',
-    a: [['Comme d\'habitude ?', 'reprend une dépense fréquente en un geste.'], ['Payé avec', 'le compte décide du mois où la dépense compte (carte à débit différé).'], ['En plusieurs fois', 'pour un achat payé en plusieurs échéances.'], ['Le noter en envie', 'au-delà de 100 € : on attend 48 h avant de décider.']],
+    a: [['Comme d\'habitude ?', 'reprend une dépense fréquente en un geste.'], ['Virement', 'pour déplacer de l\'argent entre deux de tes comptes : une seule saisie, ton total ne bouge pas.'], ['Payé avec', 'le compte décide du mois où la dépense compte (carte à débit différé).'], ['En plusieurs fois', 'pour un achat payé en plusieurs échéances.'], ['Le noter en envie', 'au-delà de 100 € : on attend 48 h avant de décider.']],
     i: 'Avant même d\'enregistrer, l\'encadré « Ce qui va se passer » te montre l\'effet exact : sur quel compte et quand l\'argent part, ce qu\'il reste dans ta semaine et ton mois, et si ta fin de mois bouge.',
     c: 'La ligne « = X jours de ta semaine » sous le montant aide à décider : est-ce que ça les vaut ?'},
   fixes: {t: 'Mes charges fixes', w: 'Tout ce qui part tout seul : crédits, abonnements, assurances, impôts, virements d\'épargne.',
@@ -1623,7 +1642,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.08f', SCHEMA = 6;
+const APPVER = '2026.12.10a', SCHEMA = 6;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -1647,6 +1666,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '10 décembre 2026', x: ['Nouveau : le virement entre tes comptes. Touche +, puis « Virement » : une seule saisie retire l\'argent d\'un compte et l\'ajoute à l\'autre. Ce n\'est ni une dépense ni une rentrée : ta semaine et ton budget ne bougent pas.', 'Tes anciens virements notés en deux fois (une dépense + une rentrée) sont repérés dans Mes opérations : un geste pour les regrouper, et tes chiffres redeviennent justes.', 'Quand l\'accueil te conseille de déplacer de l\'argent entre tes comptes, « C\'est fait : noter ce virement » le prépare pour toi.']},
   {d: '8 décembre 2026 (nuit)', x: ['Synchronisation plus sûre : une saisie faite hors connexion n\'est plus jamais perdue, même si l\'appli est fermée avant l\'envoi ; une donnée en ligne illisible ne provoque plus aucune suppression ; si un envoi est refusé, l\'appli l\'explique et réessaie toute seule.', 'Plus d\'écran « Te revoilà » à chaque redémarrage : avec la synchronisation, tes comptes s\'ouvrent directement. Ton fichier devient une simple copie de secours (Réglages → Mes données), que tu peux arrêter.', 'Mises à jour : quand une nouvelle version est en ligne, un bandeau te le dit ; un geste suffit, sans rien retaper.', 'Si Mon budget est ouvert deux fois (deux onglets, ou l\'appli du téléphone + Chrome), le plus ancien se met en pause pour ne rien mélanger.', 'Réglages → Ordinateur + téléphone → « Réserver l\'espace à mon compte » : des règles de sécurité prêtes à coller, avec ton identifiant.']},
   {d: '8 décembre 2026 (soir)', x: ['Ordinateur + téléphone : tes comptes peuvent maintenant être les mêmes sur tous tes appareils (Réglages → Ordinateur + téléphone). Ils sont chiffrés sur ton appareil avec une phrase secrète que toi seul connais : le service qui les stocke ne voit que des données illisibles.', 'Chaque appareil garde sa propre taille de texte et son thème. Sans réseau, tu continues à noter : tout part au retour de la connexion.']},
   {d: '8 décembre 2026', x: ['Démarrage : l\'application ne reste plus bloquée sur « Chargement de tes comptes » quand le navigateur tarde à répondre (constaté sur téléphone). Et si elle est ouverte dans un aperçu qui ne peut pas la faire tourner, elle explique comment l\'ouvrir avec Chrome.', 'Remboursements groupés : en notant un remboursement de frais, coche les frais qu\'il couvre (proposition automatique quand le montant correspond). « Voir les frais en attente » sur l\'accueil, et « remboursé / en attente » dans Mes opérations.', 'Dépassement validé par ta hiérarchie : « Ta hiérarchie a validé un autre montant ? » sous le plafond, pour indiquer le montant accepté.', 'Frais pro plafonnés : choisis « Déjeuner (21 € max) » ou « Dîner (25 € max) » en notant le frais. Un dîner à 33 € devient 25 € remboursables + 8 € à ta charge, comptés dans ta semaine. Plafonds réglables dans Réglages → Mes budgets.']},
@@ -2317,20 +2337,21 @@ const ONLINE = () => /^https?:$/.test(location.protocol) && !/^(localhost|127\.)
 function syGuide(){
   openSheet(`<div class="spread"><h2>${em('📱 ')}Ordinateur + téléphone</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     <p>Une seule fois, environ 15 minutes. Ensuite, tes comptes sont les mêmes partout, et <strong>chiffrés avec une phrase secrète que toi seul connais</strong> : le service qui les stocke ne voit que des données illisibles.</p>
-    <h3>1. Mettre l'application en ligne (GitHub, gratuit)</h3>
+    ${ONLINE() ? `<h3>1. Mettre l'application en ligne</h3><p class="small">${em('✅ ')}Déjà fait : tu l'utilises à l'adresse <strong>${esc(location.host + location.pathname)}</strong>.</p>` : `<h3>1. Mettre l'application en ligne (GitHub, gratuit)</h3>
     <ol class="gsteps"><li>Crée un compte sur <strong>github.com</strong>.</li><li>Bouton <strong>New</strong> (nouveau dépôt) → nom : <strong>mon-budget</strong>, laisse « Public » → <strong>Create repository</strong>.</li>
       <li>Sur ton ordinateur, fais une copie de <strong>mon-budget.html</strong> et renomme la copie <strong>index.html</strong>.</li><li>Sur GitHub : lien <strong>uploading an existing file</strong> (ou bouton <strong>Add file</strong> → <strong>Upload files</strong>) → dépose <strong>index.html</strong> et <strong>sw.js</strong> (ce second fichier permet d'ouvrir l'appli sans réseau) → <strong>Commit changes</strong>.</li>
       <li><strong>Settings</strong> → <strong>Pages</strong> → Branch : <strong>main</strong> → <strong>Save</strong>. Une à deux minutes plus tard, ton adresse s'affiche : <strong>https://ton-pseudo.github.io/mon-budget/</strong></li></ol>
-    <p class="tiny muted">La page en ligne ne contient que l'application, jamais tes comptes.</p>
+    <p class="tiny muted">La page en ligne ne contient que l'application, jamais tes comptes.</p>`}
     <h3>2. Créer l'espace de stockage (Firebase, gratuit)</h3>
     <ol class="gsteps"><li>Va sur <strong>console.firebase.google.com</strong> avec ton compte Google → <strong>Créer un projet</strong> → nom : mon-budget → Google Analytics : <strong>désactivé</strong> → Créer.</li>
       <li>Menu <strong>Authentication</strong> → Commencer → <strong>Adresse e-mail/Mot de passe</strong> → Activer → Enregistrer.</li>
+      <li>Toujours dans <strong>Authentication</strong> → onglet <strong>Settings</strong> (Paramètres) → <strong>Domaines autorisés</strong> → <strong>Ajouter un domaine</strong> → <strong>${esc(ONLINE() ? location.hostname : 'ton-pseudo.github.io')}</strong> (sans https:// ni /mon-budget) → Ajouter.</li>
       <li>Menu <strong>Firestore Database</strong> → Créer une base de données → emplacement en Europe (par ex. <strong>europe-west9, Paris</strong>) → mode <strong>production</strong> → Créer.</li>
       <li>Onglet <strong>Règles</strong> : remplace tout le texte par celui-ci, puis <strong>Publier</strong>. Il interdit à quiconque d'autre que toi de lire ou d'écrire.<pre class="rules" id="rules">${esc(RULES)}</pre><button class="btn ghost" data-act="copyrules">Copier les règles</button></li>
       <li>Page d'accueil du projet → icône <strong>&lt;/&gt;</strong> (Web) ; sinon roue dentée → <strong>Paramètres du projet</strong> → tout en bas, « Vos applications » → <strong>&lt;/&gt;</strong>. Nom : mon-budget, ne coche pas Hosting → <strong>Enregistrer l'application</strong>. Sur l'écran « Ajouter le SDK Firebase », copie <strong>tout le code</strong> (icône Copier de l'encadré) : l'application y trouvera seule ce qu'il lui faut.</li>
-      <li>Une fois connecté ici : Réglages → Ordinateur + téléphone → <strong>Réserver l'espace à mon compte</strong>, et colle les règles proposées à la place de celles de l'étape 4.</li></ol>
+      <li>Une fois connecté ici : Réglages → Ordinateur + téléphone → <strong>Réserver l'espace à mon compte</strong>, et colle les règles proposées à la place de celles de l'étape 5.</li></ol>
     <h3>3. Relier l'application</h3>
-    ${ONLINE() ? `<p class="small">Colle ici tout le code copié à l'étape 2.5 :</p><textarea id="sycfg" rows="6" style="width:100%;font:.8125rem/1.4 ui-monospace,monospace" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };"></textarea>
+    ${ONLINE() ? `<p class="small">Colle ici tout le code copié à l'étape 2.6 :</p><textarea id="sycfg" rows="6" style="width:100%;font:.8125rem/1.4 ui-monospace,monospace" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };"></textarea>
       <button class="btn wide" data-act="sycfg" style="margin-top:.5rem">Enregistrer et continuer</button>`
       : `<p class="small">${em('👉 ')}Cette étape se fait dans <strong>l'application en ligne</strong> (ton adresse github.io, ouverte avec Chrome), pas dans le fichier de ton ordinateur. Là-bas : écran d'accueil → <strong>J'ai déjà mes comptes</strong> → choisis <strong>mon-budget-donnees.json</strong>, puis Réglages → Ordinateur + téléphone.</p>`}`);
 }
@@ -2543,6 +2564,10 @@ function catEmo(op, name){ if (!EMO()) return '';
 const opIcon = (op, name) => catEmo(op, name) || esc(name.slice(0, 2));
 let _owd = null, _owdN = -1, RN = 0; const OWD = () => { if (!_owd || _owdN !== RN){ _owd = owedAdv(); _owdN = RN; } return _owd; };
 function opItem(op){
+  if (op.kind === 'move'){ const f = accOf(op.acc), t2 = accOf(op.to), d = op.d;
+    return `<li><button class="opbtn" data-act="edit" data-id="${esc(op.id)}"><span class="mono mv" aria-hidden="true">${EMO() ? '🔁' : '⇄'}</span>
+    <span class="t"><div>${esc(op.note || 'Virement entre mes comptes')}</div><div class="tiny muted">${+d.slice(8)} ${MC[+d.slice(5,7)-1]} · ${esc(f ? f.name : '?')} → ${esc(t2 ? t2.name : '?')}</div></span>
+    <span class="amt mv">${E2(op.amt)}</span></button></li>`; }
   const om = opMonth(op), shifted = om.k !== keyOf(op.d), a = accOf(op.acc), d = op.d;
   const name = catName(op);
   return `<li><button class="opbtn" data-act="edit" data-id="${esc(op.id)}"><span class="mono ${op.kind === 'in' ? 'in' : ''}" aria-hidden="true">${opIcon(op, name)}</span>
@@ -2553,7 +2578,7 @@ function opItem(op){
 /* ---------- écran : dépenses du mois ---------- */
 function opsView(){
   const k = opsKey && C.byKey[opsKey] ? opsKey : curKey(); opsKey = k; const m = C.byKey[k];
-  const all = [...m.ops].sort((a, b) => (b.d + b.id).localeCompare(a.d + a.id)), outs = all.filter(o => o.kind === 'out'), ins = all.filter(o => o.kind === 'in');
+  const all = [...m.ops, ...(m.moves || [])].sort((a, b) => (b.d + b.id).localeCompare(a.d + a.id)), outs = all.filter(o => o.kind === 'out'), ins = all.filter(o => o.kind === 'in');
   const ops = opsF === 'out' ? outs : opsF === 'in' ? ins : all, sum = L => L.reduce((s, o) => s + o.amt, 0);
   const groups = {}; for (const op of ops) (groups[op.d] = groups[op.d] || []).push(op);
   const empty = opsF === 'in' ? `Aucune rentrée notée en ${esc(MOIS[+k.slice(5) - 1])}.${m.salReal || m.first ? '' : ' Ta paie prévue (' + E(m.salPlan) + ') est déjà comptée dans les calculs : note la vraie quand elle arrive (+ → Rentrée → Salaire).'}`
@@ -2573,6 +2598,7 @@ function opsView(){
       <div class="spread"><span>Rentrées du mois</span><b class="amt in">+${E(m.income)}</b></div><div class="tiny muted">${m.first ? 'paie déjà comptée dans ton solde de départ' : (m.salReal ? 'paie notée' : 'dont paie prévue : ' + E(m.salPlan))}</div>
       <div class="spread" style="margin-top:.625rem"><span>Sorties ${m.past ? 'du mois' : 'prévues'}</span><b class="amt">−${E(m.out)}</b></div><div class="tiny muted">charges fixes ${E(m.fixed)} · quotidien, épargne et frais avancés ${E(m.out - m.fixed)}</div>
       <div class="stat s${m.st.c}" style="margin-top:.75rem;padding:.75rem .875rem"><div class="spread"><strong>Fin du mois</strong><span class="v" style="font-size:1.5rem">${E(m.end)}</span></div><div class="tiny">${esc(m.st.t)}${m.past ? '' : ' · estimation, une fois tout payé'}</div></div></div>
+    ${mvPairsCard()}
     <div class="grid2"><section><h2>Opérations notées</h2>${fseg}
       ${ops.length ? Object.keys(groups).map(d => `<h3 class="small muted" style="margin:1rem 0 0">${+d.slice(8)} ${MOIS[+d.slice(5,7)-1]}</h3><ul class="list">${groups[d].map(opItem).join('')}</ul>`).join('')
         : `<div class="empty">${empty}</div>`}</section>
@@ -2721,6 +2747,7 @@ function openAdd(op, kind){
   if (op && op.xof){ const m = allOps().find(o => o.id === op.xof); if (m) op = m; }
   draft = op ? JSON.parse(JSON.stringify(op)) : {id: uid(), d: todayISO(), amt: '', kind: kind || 'out', cat: kind === 'in' ? 'salaire' : 'courses', acc: kind === 'in' ? mainAcc() : p.defAcc, note: ''};
   if (!op && kind === 'plan') Object.assign(draft, {kind: 'plan', name: '', n: 4, pStart: keyOf(todayISO()), day: '', wish: false});
+  if (!op && kind === 'move'){ Object.assign(draft, {kind: 'move', cat: 'move', acc: mainAcc(), to: null}); mvFix(draft); }
   if (op && op.full != null){ draft.amt = op.full; delete draft.full; }
   if (op){ draft.accSet = true; if (op.pays) draft.paysTouched = true; }
   draft.isNew = !op; drawAdd(); setTimeout(() => { const a = $('#amt'); if (a && draft.isNew) a.focus(); }, 60);
@@ -2753,7 +2780,7 @@ function drawPlan(){
   const Ns = [2, 3, 4, 5, 6, 10, 12, 24];
   openSheet(`<div class="spread"><h2>${d.isNew ? 'Achat en plusieurs fois' : 'Modifier ' + esc(d.name || 'cet achat')}${ib('plans')}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     ${why(em('🛍️'), 'Tu notes un achat payé en plusieurs fois : je répartis les échéances sur les bons mois, comme une charge fixe, et je te dis si ça passe.')}
-    ${d.isNew ? `<div class="seg" role="group"><button data-act="kind" data-v="out" aria-pressed="false">Dépense</button><button data-act="kind" data-v="in" aria-pressed="false">Rentrée d'argent</button><button data-act="kind" data-v="plan" aria-pressed="true">En plusieurs fois</button></div>` : ''}
+    ${d.isNew ? `<div class="seg kinds" role="group"><button data-act="kind" data-v="out" aria-pressed="false">Dépense</button><button data-act="kind" data-v="in" aria-pressed="false">Rentrée d'argent</button><button data-act="kind" data-v="plan" aria-pressed="true">En plusieurs fois</button></div>` : ''}
     <div style="margin-top:.625rem"><button class="cdcbtn" data-act="cdc" aria-pressed="${!!d.cdc}">${em('💘 ')}C'est un coup de cœur</button> <span class="tiny muted">facultatif : un achat en plusieurs fois peut aussi être une nécessité</span></div>
     <label class="f"><span>Quoi ?</span><input id="pname" type="text" value="${esc(d.name || '')}" placeholder="ex. Canapé, télé, ordinateur"></label>
     <label class="f"><span>Prix total</span><input id="amt" class="amount-in" type="text" inputmode="decimal" placeholder="0,00 €" value="${esc(d.amt === '' || d.amt == null ? '' : String(d.amt).replace('.', ','))}"></label>
@@ -2848,17 +2875,87 @@ function habits(kind){
 function whenHtml(d){ if (!d.d) return ''; const om = opMonth(d);
   return `<p class="hint">Comptera dans le budget de <strong>${esc(mLong(om.k))}</strong>${om.why && om.k !== keyOf(d.d) ? ' · ' + esc(om.why) : ''}.</p>`; }
 /* la date se met à jour sans redessiner la fenêtre : on peut taper « 23 » d'un trait */
-function updWhen(){ if (!draft || draft.kind === 'plan') return; const w = $('#when'); if (w) w.innerHTML = whenHtml(draft); const im = $('#impact'); if (im) im.innerHTML = impactHtml(draft);
+function updWhen(){ if (!draft || draft.kind === 'plan') return;
+  if (draft.kind === 'move'){ const im = $('#impact'); if (im) im.innerHTML = moveImpact(draft); document.querySelectorAll('[data-act=day]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === draft.d))); return; }
+  const w = $('#when'); if (w) w.innerHTML = whenHtml(draft); const im = $('#impact'); if (im) im.innerHTML = impactHtml(draft);
   document.querySelectorAll('[data-act=day]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === draft.d))); }
+/* ---------- virement entre mes comptes : une seule saisie, ni dépense ni rentrée ---------- */
+const MACCS = () => P().accounts.filter(a => a && a.id);
+const canMove = () => MACCS().length >= 2;
+function mvFix(d){ const L = MACCS(), ok = id => L.some(a => a.id === id);
+  if (!ok(d.acc)) d.acc = mainAcc(); if (!ok(d.acc)) d.acc = (L[0] || {}).id;
+  if (!ok(d.to) || d.to === d.acc){ const p = P(); d.to = (ok(p.defAcc) && p.defAcc !== d.acc) ? p.defAcc : (L.find(a => a.id !== d.acc) || {}).id; } }
+function mvHabits(){ const g = {}; for (const o of allOps()){ if (o.kind !== 'move') continue; const k = [o.amt, o.acc, o.to].join('|'); const x = g[k] = g[k] || {op: o, n: 0}; x.n++; if (o.d > x.op.d) x.op = o; }
+  return Object.values(g).sort((a, b) => b.n - a.n || b.op.d.localeCompare(a.op.d)).slice(0, 4).map(x => x.op); }
+function moveImpact(d){
+  const a = Math.abs(num(d.amt)), f = accOf(d.acc), t2 = accOf(d.to); if (!f || !t2) return '';
+  const TB = trueBal(), li = (e, x) => `<li><span aria-hidden="true">${em(e)}</span><span>${x}</span></li>`, L = [];
+  if (TB.known && a){ const old = d.isNew ? null : allOps().find(o => o.id === d.id), back = (id, v) => old && old.kind === 'move' && old.d > TB.d ? (old.acc === id ? old.amt : old.to === id ? -old.amt : 0) : 0;
+    const A = id => (TB.accs || []).find(x => x.id === id), af = A(d.acc), at = A(d.to), later = d.d > todayISO();
+    if (af && at && !af.miss && !at.miss){ const fr = af.real + back(d.acc), tr = at.real + back(d.to);
+      L.push(li('➡️', `<strong>${esc(f.name)}</strong> : ${E(fr)} → <strong>${E(fr - a)}</strong>${fr - a < 0 ? ` ${em('⚠️ ')}<b>passerait sous zéro</b>` : ''}`));
+      L.push(li('⬅️', `<strong>${esc(t2.name)}</strong> : ${E(tr)} → <strong>${E(tr + a)}</strong>`));
+      if (later) L.push(li('📅', `Daté du ${fdS(d.d)} : les soldes ci-dessus bougeront ce jour-là.`)); } }
+  L.push(li('🟰', `Ton total ne change pas${TB.known ? ` (${E(TB.real)})` : ''} : ni ta semaine, ni ton budget, ni tes catégories ne bougent. Ce n'est ni une dépense ni une rentrée.`));
+  return `<div class="impact"><div class="small" style="font-weight:600;margin-bottom:.375rem">Ce qui va se passer</div><ul class="ilist">${L.join('')}</ul></div>`;
+}
+function drawMove(){
+  const p = P(), d = draft; mvFix(d); const L = MACCS(), H = d.isNew ? mvHabits() : [];
+  const y = new Date(); y.setDate(y.getDate() - 1); const yest = iso(y);
+  openSheet(`<div class="spread"><h2>${d.isNew ? 'Nouveau virement' : 'Modifier le virement'}${ib('virement')}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
+    ${why(em('🔁'), 'Tu déplaces de l\'argent d\'un de tes comptes à un autre. Une seule saisie : l\'appli retire le montant du premier et l\'ajoute au second.')}
+    <div class="seg kinds" role="group"><button data-act="kind" data-v="out" aria-pressed="false">Dépense</button><button data-act="kind" data-v="in" aria-pressed="false">Rentrée d'argent</button><button data-act="kind" data-v="move" aria-pressed="true">Virement</button></div>
+    ${H.length ? `<div class="f" style="margin-bottom:0"><span style="font-weight:500">Comme d'habitude ? Touche pour reprendre</span><div class="quick">${H.map((o, i) => `<button data-act="mvq" data-i="${i}"><b>${E2(o.amt)}</b><span>${esc((accOf(o.acc) || {}).name || '?')} → ${esc((accOf(o.to) || {}).name || '?')}</span></button>`).join('')}</div></div>` : ''}
+    <label class="f"><span>Montant</span><input id="amt" class="amount-in" type="text" inputmode="decimal" placeholder="0,00 €" value="${esc(d.amt === '' || d.amt == null ? '' : String(d.amt).replace('.', ','))}"></label>
+    ${L.length === 2 ? `<div class="f"><span style="font-weight:500">Dans quel sens ?</span><div class="mvdir"><div class="mvbox"><small>Depuis</small><b>${esc((accOf(d.acc) || {}).name || '')}</b></div><button class="mvsw" data-act="mvswap" aria-label="Inverser le sens" title="Inverser le sens">⇄</button><div class="mvbox"><small>Vers</small><b>${esc((accOf(d.to) || {}).name || '')}</b></div></div></div>`
+    : `<div class="f"><span style="font-weight:500">Depuis</span><div class="seg" style="margin-top:.5rem">${L.map(a => `<button data-act="mvfrom" data-v="${esc(a.id)}" aria-pressed="${d.acc === a.id}">${esc(a.name)}</button>`).join('')}</div></div>
+    <div class="f"><span style="font-weight:500">Vers</span><div class="seg" style="margin-top:.5rem">${L.filter(a => a.id !== d.acc).map(a => `<button data-act="mvto" data-v="${esc(a.id)}" aria-pressed="${d.to === a.id}">${esc(a.name)}</button>`).join('')}</div>
+      <button class="link small" data-act="mvswap" style="margin-top:.375rem">${em('⇄ ')}Inverser le sens</button></div>`}
+    <div class="f"><span style="font-weight:500">Quand ?</span><div class="row" style="margin-top:.5rem"><div class="seg" style="flex:1 1 14.375rem"><button data-act="day" data-v="${todayISO()}" aria-pressed="${d.d === todayISO()}">Aujourd'hui</button><button data-act="day" data-v="${yest}" aria-pressed="${d.d === yest}">Hier</button></div><input id="dd" type="date" value="${esc(d.d)}" style="flex:1 1 10rem;width:auto" aria-label="Autre date"></div></div>
+    <label class="f"><span>Note (facultatif)</span><input id="note" type="text" value="${esc(d.note || '')}" placeholder="ex. Pour les courses de la semaine"></label>
+    <div id="impact">${moveImpact(d)}</div>
+    <div class="row" style="margin-top:1rem"><button class="btn wide" data-act="save">Enregistrer le virement</button>${d.isNew ? '' : '<button class="btn ghost" data-act="again">Refaire aujourd\'hui</button><button class="btn danger" data-act="del">Supprimer</button>'}</div>`);
+}
+function saveMove(){
+  readDraft(); const d = draft, amt = Math.abs(num(d.amt)); mvFix(d);
+  if (!amt){ toast('Tape un montant.'); const a = $('#amt'); if (a) a.focus(); return; }
+  if (!d.acc || !d.to || d.acc === d.to){ toast('Choisis deux comptes différents.'); return; }
+  const op = {id: d.id, d: d.d, amt: Math.round(amt * 100) / 100, kind: 'move', cat: 'move', acc: d.acc, to: d.to, note: (d.note || '').trim().slice(0, 80)};
+  if (!d.isNew) removeOp(op.id); putOp(op); closeSheet(); render();
+  toast(em('🔁 ') + 'Virement de ' + E2(op.amt) + ' noté : ' + (accOf(op.acc) || {}).name + ' → ' + (accOf(op.to) || {}).name + '. Ton total ne change pas.');
+}
+/* anciens virements notés en deux fois (une dépense + une rentrée) : les repérer et proposer de les regrouper */
+function mvPairs(){
+  const p = P(), no = new Set(p.mvNo || []), ok = id => p.accounts.some(a => a.id === id), all = allOps();
+  const outs = all.filter(o => o.kind === 'out' && ok(o.acc) && !isSave(o.cat) && !isAdv(o.cat) && !o.sv && !o.xof && !o.link && !o.tire && !o.cdc).sort((a, b) => a.d < b.d ? -1 : 1);
+  const ins = all.filter(o => o.kind === 'in' && ok(o.acc) && !['salaire', 'remb_av', 'retrait'].includes(o.cat) && !(o.pays || []).length);
+  const used = new Set(), res = [];
+  for (const o of outs){ const m = ins.filter(i => !used.has(i.id) && i.acc !== o.acc && Math.abs(i.amt - o.amt) < 0.005 && Math.abs(dayDiff(i.d, o.d)) <= 3 && !no.has(o.id + '|' + i.id))
+      .sort((a, b) => Math.abs(dayDiff(a.d, o.d)) - Math.abs(dayDiff(b.d, o.d)))[0];
+    if (m){ used.add(m.id); res.push([o, m]); } }
+  return res;
+}
+function mvPairsCard(){
+  if (!canMove()) return ''; const L = mvPairs(); if (!L.length) return '';
+  return `<div class="card" style="margin:0 0 1.125rem;border:2px solid var(--mint)"><div class="small" style="font-weight:600">${em('🔁 ')}${L.length > 1 ? L.length + ' virements entre tes comptes notés en deux fois ?' : 'Un virement entre tes comptes noté en deux fois ?'}</div>
+    <p class="small" style="margin:.375rem 0 .5rem">Une dépense sur un compte et une rentrée du même montant sur l'autre, à quelques jours d'écart. Regroupées en un virement, elles ne comptent plus ni dans tes dépenses, ni dans tes rentrées : tes chiffres deviennent justes.</p>
+    ${L.slice(0, 5).map(([o, i]) => `<div class="mvpair"><span class="small"><b>${E2(o.amt)}</b> · ${esc((accOf(o.acc) || {}).name)} → ${esc((accOf(i.acc) || {}).name)} · ${fdS(o.d)}${o.note || i.note ? ' · <span class="muted">' + esc(o.note || i.note) + '</span>' : ''}</span>
+      <span class="row" style="gap:.375rem"><button class="btn" data-act="mvmerge" data-o="${esc(o.id)}" data-i="${esc(i.id)}">Regrouper</button><button class="btn ghost" data-act="mvnot" data-o="${esc(o.id)}" data-i="${esc(i.id)}">Ce n'en est pas un</button></span></div>`).join('')}
+    ${L.length > 1 ? `<button class="link small" data-act="mvmergeall" style="margin-top:.375rem">Tout regrouper (${L.length})</button>` : ''}</div>`;
+}
+function mvMerge(oid, iid){ const o = allOps().find(x => x.id === oid), i = allOps().find(x => x.id === iid); if (!o || !i) return null;
+  const mv = {id: uid(), d: o.d, amt: o.amt, kind: 'move', cat: 'move', acc: o.acc, to: i.acc, note: (o.note || i.note || '').slice(0, 80)};
+  removeOp(o.id); removeOp(i.id); putOp(mv); return {mv, o, i}; }
 function drawAdd(){
   if (draft.kind === 'plan'){ drawPlan(); return; }
+  if (draft.kind === 'move'){ drawMove(); return; }
   if (draft.isNew) draft.hab = habits(draft.kind);
   const p = P(), d = draft, cats = d.kind === 'in' ? INC : p.cats.map(c => [c.id, c.name]);
   const y = new Date(); y.setDate(y.getDate() - 1); const yest = iso(y);
   const om = d.d ? opMonth(d) : null;
   openSheet(`<div class="spread"><h2>${d.isNew ? (d.kind === 'in' ? 'Nouvelle rentrée' : 'Nouvelle dépense') : 'Modifier'}${ib('ajout')}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     ${(() => { const [e, x] = whyLine(d); return why(e, x); })()}
-    <div class="seg" role="group"><button data-act="kind" data-v="out" aria-pressed="${d.kind === 'out'}">Dépense</button><button data-act="kind" data-v="in" aria-pressed="${d.kind === 'in'}">Rentrée d'argent</button>${d.isNew ? '<button data-act="kind" data-v="plan" aria-pressed="false">En plusieurs fois</button>' : ''}</div>
+    <div class="seg kinds" role="group"><button data-act="kind" data-v="out" aria-pressed="${d.kind === 'out'}">Dépense</button><button data-act="kind" data-v="in" aria-pressed="${d.kind === 'in'}">Rentrée d'argent</button>${canMove() ? '<button data-act="kind" data-v="move" aria-pressed="false">Virement</button>' : ''}${d.isNew ? '<button data-act="kind" data-v="plan" aria-pressed="false">En plusieurs fois</button>' : ''}</div>
     ${d.isNew && d.hab && d.hab.length ? `<div class="f" style="margin-bottom:0"><span style="font-weight:500">${d.kind === 'in' ? 'Comme d\'habitude ?' : 'Comme d\'habitude ? Touche pour reprendre'}</span>
       <div class="quick">${d.hab.map((o, i) => `<button data-act="quick" data-i="${i}" aria-pressed="${d.from === o.id}"><b>${esc(o.note || catName(o))}</b><span>${E2(o.amt)}${o.note ? ' · ' + esc(catName(o)) : ''}</span></button>`).join('')}</div></div>` : ''}
     <label class="f"><span>Montant</span><input id="amt" class="amount-in" type="text" inputmode="decimal" placeholder="0,00 €" value="${esc(d.amt === '' ? '' : String(d.amt).replace('.', ','))}"></label>
@@ -2892,6 +2989,7 @@ function savePlan(){
 }
 function saveDraft(){
   if (draft.kind === 'wish'){ saveWish(); return; }
+  if (draft.kind === 'move'){ saveMove(); return; }
   if (draft.kind === 'plan'){ savePlan(); return; }
   readDraft(); const amt = Math.abs(num(draft.amt));
   if (!amt){ toast('Tape un montant.'); $('#amt').focus(); return; }
@@ -3134,7 +3232,18 @@ document.addEventListener('click', e => {
   if (a === 'pwish'){ readDraft(); draft.wish = !!b.dataset.v; if (draft.wish && draft.pStart < curKey()) draft.pStart = curKey(); drawPlan(); return; }
   if (a === 'editplan'){ const f = p.fixed.find(x => x.id === b.dataset.id); if (f) openPlan(f); return; }
   if (a === 'delplan'){ const i = p.fixed.findIndex(x => x.id === draft.id); if (i >= 0){ const [f] = p.fixed.splice(i, 1); saveProf(); closeSheet(); render(); toast(f.name + ' supprimé.', () => { p.fixed.splice(i, 0, f); saveProf(); render(); }); } else closeSheet(); return; }
-  if (a === 'kind'){ readDraft(); if (draft.kind === 'plan' && !draft.note) draft.note = draft.name || ''; draft.kind = b.dataset.v; draft.cat = draft.kind === 'in' ? 'salaire' : (p.cats[0] || {}).id; if (draft.kind === 'in' && (draft.acc === 'cash' || !draft.accSet)) draft.acc = mainAcc(); else if (draft.kind === 'out' && !draft.accSet) draft.acc = p.defAcc; drawAdd(); return; }
+  if (a === 'kind' && b.dataset.v === 'move'){ readDraft(); if (draft.kind === 'plan' && !draft.note) draft.note = draft.name || ''; const was = draft.kind; draft.kind = 'move'; draft.cat = 'move';
+    if (was === 'in'){ draft.to = draft.acc; draft.acc = null; } else if (!draft.accSet || draft.acc === 'cash') draft.acc = mainAcc(); mvFix(draft); drawAdd(); return; }
+  if (a === 'mvfrom'){ readDraft(); draft.acc = b.dataset.v; if (draft.to === draft.acc) draft.to = null; mvFix(draft); drawAdd(); return; }
+  if (a === 'mvto'){ readDraft(); if (b.dataset.v !== draft.acc) draft.to = b.dataset.v; drawAdd(); return; }
+  if (a === 'mvswap'){ readDraft(); const x = draft.acc; draft.acc = draft.to; draft.to = x; drawAdd(); return; }
+  if (a === 'mvq'){ readDraft(); const o = mvHabits()[+b.dataset.i]; if (o) Object.assign(draft, {amt: o.amt, acc: o.acc, to: o.to, note: o.note || ''}); drawAdd(); return; }
+  if (a === 'mvnote'){ openAdd(null, 'move'); Object.assign(draft, {acc: b.dataset.f, to: b.dataset.t, amt: b.dataset.a || ''}); drawAdd(); return; }
+  if (a === 'mvmerge'){ const r = mvMerge(b.dataset.o, b.dataset.i); render(); if (r) toast(em('🔁 ') + 'Regroupé en un virement de ' + E2(r.mv.amt) + '.', () => { removeOp(r.mv.id); putOp(r.o); putOp(r.i); render(); }); return; }
+  if (a === 'mvmergeall'){ const R = mvPairs().map(([o, i]) => mvMerge(o.id, i.id)).filter(Boolean); render(); if (R.length) toast(em('🔁 ') + R.length + ' virements regroupés.', () => { for (const r of R){ removeOp(r.mv.id); putOp(r.o); putOp(r.i); } render(); }); return; }
+  if (a === 'mvnot'){ (p.mvNo = p.mvNo || []).push(b.dataset.o + '|' + b.dataset.i); saveProf(); render(); toast('Compris : ces deux opérations restent comme elles sont.'); return; }
+  if (a === 'kind'){ readDraft(); if (draft.kind === 'plan' && !draft.note) draft.note = draft.name || ''; const was0 = draft.kind; draft.kind = b.dataset.v;
+    if (was0 === 'move' && draft.kind === 'in' && draft.to){ draft.acc = draft.to; draft.accSet = true; } delete draft.to; draft.cat = draft.kind === 'in' ? 'salaire' : (p.cats[0] || {}).id; if (draft.kind === 'in' && (draft.acc === 'cash' || !draft.accSet)) draft.acc = mainAcc(); else if (draft.kind === 'out' && !draft.accSet) draft.acc = p.defAcc; drawAdd(); return; }
   if (a === 'payt'){ readDraft(); const id = b.dataset.id, L = draft.pays || []; draft.pays = L.includes(id) ? L.filter(x => x !== id) : [...L, id]; draft.paysTouched = true; drawAdd(); return; }
   if (a === 'advlist'){ openAdvList(); return; }
   if (a === 'addremb'){ openAdd(null, 'in'); Object.assign(draft, {cat: 'remb_av', acc: mainAcc()}); drawAdd(); return; }
@@ -3233,6 +3342,7 @@ document.addEventListener('input', e => { if (draft && draft.kind === 'wish' && 
    if (e.target.dataset && e.target.dataset.pj && e.target.type !== 'checkbox'){ projUpd(e.target); return; }
   if (e.target.dataset && e.target.dataset.pjev){ const o = projO(), x = o.ev[+e.target.dataset.i]; if (x){ x[e.target.dataset.pjev] = e.target.dataset.pjev === 'y' ? +e.target.value : e.target.value; const out = $('#pout'); if (out) out.innerHTML = projOut(o); saveSoon(); } return; }
    if (draft && draft.kind === 'out' && e.target.id === 'capv'){ draft.capv = e.target.value; const cs = $('#capsum'); if (cs) cs.innerHTML = capSum(draft); clearTimeout(window.__impT); window.__impT = setTimeout(() => { const im = $('#impact'); if (im && draft) im.innerHTML = impactHtml(draft); }, 120); return; }
+   if (draft && draft.kind === 'move' && e.target.id === 'amt'){ readDraft(); clearTimeout(window.__impT); window.__impT = setTimeout(() => { const im = $('#impact'); if (im && draft && draft.kind === 'move') im.innerHTML = moveImpact(draft); }, 120); return; }
    if (draft && (draft.kind === 'out' || draft.kind === 'in') && ['amt', 'note'].includes(e.target.id)){ readDraft(); const x = $('#ptime'); if (x && e.target.id === 'amt') x.innerHTML = addExtra(draft); const cn = $('#capnote'); if (cn && e.target.id === 'amt') cn.innerHTML = capNote(draft); const pb = $('#paybox'); if (pb && e.target.id === 'amt') pb.innerHTML = payBox(draft); clearTimeout(window.__impT); window.__impT = setTimeout(() => { const im = $('#impact'); if (im && draft && $('#sheet').classList.contains('open')) im.innerHTML = impactHtml(draft); }, 120); }
    if (draft && draft.kind === 'fix' && (e.target.dataset.fm != null || ['fa','fday','fbiz'].includes(e.target.id))){ readFix(); const c = $('#fcal'); if (c) c.innerHTML = fixCal(); return; }
    if (draft && draft.kind === 'plan' && ['amt','pname','pn','pday'].includes(e.target.id)){ readDraft(); if (e.target.id === 'pn') document.querySelectorAll('[data-act=pn]').forEach(x => x.setAttribute('aria-pressed', String(+x.dataset.v === +draft.n))); const pv = $('#pprev'); if (pv) pv.innerHTML = planPreview(); } });
