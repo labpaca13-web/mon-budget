@@ -372,6 +372,7 @@ input[type=range],input[type=checkbox]{accent-color:var(--teal)}
 .setup{max-width:40rem;margin:0 auto}
 .setup .lead,.lead{font-size:1.0625rem}
 .sdots{display:flex;gap:.375rem;margin:.25rem 0 .625rem}.sdots i{flex:1;height:.3125rem;border-radius:.5625rem;background:var(--line)}.sdots i.on{background:var(--teal)}.sdots i.done{background:color-mix(in oklab,var(--teal) 55%,var(--line))}
+.joinc .btn{display:block;margin-top:.625rem}.qrb{display:flex;justify-content:center;margin:.75rem 0}.qr{width:min(100%,17.5rem);height:auto;border-radius:.75rem;border:1px solid var(--line,#ddd)}
 .bulb{display:flex;gap:.625rem;align-items:flex-start;background:color-mix(in oklab,var(--gold) 13%,var(--soft));border:1px solid color-mix(in oklab,var(--gold) 30%,transparent);border-radius:.875rem;padding:.6875rem .8125rem;font-size:.875rem;margin:.875rem 0}
 .bulb>span:first-child{font-size:1.125rem;line-height:1.15}
 .okline{background:color-mix(in oklab,var(--teal) 12%,var(--soft));border-radius:.75rem;padding:.625rem .75rem;font-size:.875rem;margin:.875rem 0}
@@ -530,8 +531,9 @@ function gateView(){
   return `<div class="setup" style="max-width:38.75rem"><h1>Bienvenue ${em('👋')}</h1>
     <p class="lead">Mon budget te dit, chaque jour, combien tu peux <strong>vraiment</strong> dépenser. Quelques questions simples, environ 5 minutes, et c'est prêt.</p>
     <button class="btn gbig" data-act="fresh">${em('🚀 ')}Commencer</button>
+    ${joinCard()}
     <div class="bulb"><span aria-hidden="true">💡</span><span>Tout reste sur ton ordinateur : rien n'est envoyé sur Internet, personne d'autre n'y a accès.</span></div>
-    <details class="back"><summary>J'ai déjà mes comptes (nouvel ordinateur, Chrome vidé…)</summary>
+    <details class="back"><summary>J'ai un fichier mon-budget-donnees.json</summary>
       <p class="small">Rien n'est perdu : tes comptes sont dans le fichier <strong>mon-budget-donnees.json</strong>, là où tu l'as rangé (par exemple dans iCloud Drive ou OneDrive${IS_MAC ? ', visibles dans le Finder' : ''}). Choisis-le : tout revient, et il reste relié.</p>
       <p class="small muted">Attention : ce n'est pas <strong>mon-budget.html</strong>. Celui-là, c'est l'application elle-même.</p>
       <button class="btn ghost" data-act="linkopen">Retrouver mes comptes</button></details></div>`;
@@ -2008,7 +2010,7 @@ const HELP = {
     i: 'Le fichier principal se met à jour en continu ; la sauvegarde, elle, ne bouge plus. Vider le cache ou l\'historique de Chrome n\'efface rien : au pire, l\'application te redemande d\'ouvrir ton fichier.',
     c: 'Une sauvegarde par mois (le jour du bilan, par exemple) et avant chaque nouvelle version de l\'application : c\'est ton filet si le fichier principal était écrasé par erreur.'},
   sync: {t: 'Ordinateur + téléphone', w: 'Tes comptes, identiques sur ton ordinateur et ton téléphone. Ils sont chiffrés sur ton appareil, avec ta phrase secrète, avant de partir : le service de stockage (Firebase, de Google) ne reçoit que des données illisibles.',
-    a: [['Ton e-mail et ton mot de passe', 'identifient ton espace de stockage. Seul ce compte peut lire ou écrire dans ton espace.'], ['Ta phrase secrète', 'chiffre et déchiffre tes comptes. Elle ne quitte jamais tes appareils : personne ne peut la retrouver, pas même Google. Tape-la une fois par appareil.'], ['Ajouter un appareil', 'donne un lien à ouvrir sur ton téléphone. Il ne contient aucune donnée, seulement l\'adresse de ton espace.'], ['Réserver l\'espace à mon compte', 'prépare des règles de sécurité qui contiennent ton identifiant : une fois collées dans Firebase, personne d\'autre ne peut même y créer un compte utile.'], ['Déconnecter cet appareil', 'à faire si tu perds ou prêtes un appareil.']],
+    a: [['Ton e-mail et ton mot de passe', 'identifient ton espace de stockage. Seul ce compte peut lire ou écrire dans ton espace.'], ['Ta phrase secrète', 'chiffre et déchiffre tes comptes. Elle ne quitte jamais tes appareils : personne ne peut la retrouver, pas même Google. Tape-la une fois par appareil.'], ['Ajouter un appareil', 'affiche un carré à viser avec l\'appareil photo du téléphone (ou un lien à copier). Il ne contient aucune donnée, seulement l\'adresse de ton espace. Sur le nouvel appareil : « Retrouver mes comptes ».'], ['Réserver l\'espace à mon compte', 'prépare des règles de sécurité qui contiennent ton identifiant : une fois collées dans Firebase, personne d\'autre ne peut même y créer un compte utile.'], ['Déconnecter cet appareil', 'à faire si tu perds ou prêtes un appareil.']],
     i: 'Chaque changement part en une seconde. Sans réseau, tu continues : tout part au retour de la connexion. Si deux appareils changent la même chose en même temps, la dernière modification faite sur chaque appareil est gardée, rubrique par rubrique. La taille du texte et le thème restent propres à chaque appareil.',
     c: 'Garde quand même une sauvegarde par mois (Mes données) : si tu oublies ta phrase secrète, c\'est elle qui te sauve.'},
   coach: {t: 'Ton coach', w: 'Des conseils calculés sur tes propres chiffres : tes semaines, tes postes de dépenses, tes mois à venir. Il te parle comme un coach perso : franchement, chiffres à l\'appui.',
@@ -2215,7 +2217,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.28c', SCHEMA = 8;
+const APPVER = '2026.12.28d', SCHEMA = 8;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2241,6 +2243,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '28 décembre 2026 (4)', s: 'Un nouvel appareil ne te repose plus les questions du début : il va chercher tes comptes.', x: ['Nouveau bouton « Retrouver mes comptes », dès le premier écran.', 'Pour ajouter un téléphone : un carré à viser avec l\'appareil photo, plus de lien à s\'envoyer.', 'iPhone : l\'appli de l\'écran d\'accueil peut maintenant se connecter elle-même.']},
   {d: '28 décembre 2026 (3)', s: 'Plus légère, plus rapide, et elle se met à jour toute seule. Pour noter une dépense : le montant, une touche, c\'est fait.', x: ['Noter une dépense : tape le montant, touche la catégorie, c\'est enregistré. Le reste est derrière « Plus de détails ».', 'Les mises à jour se font toutes seules, sans bandeau ni bouton, sur tous tes appareils.', 'Une vraie appli : installe-la sur ton téléphone et ton ordinateur, elle s\'ouvre tout de suite, même sans réseau. Sur Android et ordinateur, un appui long (ou un clic droit) sur l\'icône ouvre directement « J\'ai dépensé ».', 'Accueil allégé : le chiffre du jour, ce que tu as vraiment, ta semaine, une seule chose à faire.']},
   {d: '28 décembre 2026 (2)', s: 'Un nouvel accueil : combien tu peux dépenser aujourd\'hui, et trois boutons pour les moments qui comptent. Et « Mon chemin », pour reprendre la main pas à pas.', x: ['L\'accueil répond d\'abord à une seule question : combien je peux dépenser aujourd\'hui ? L\'ancien tableau de bord est à un clic, ou à remettre dans Réglages → Affichage.', '« J\'ai envie d\'acheter » : tes vrais chiffres, ce que tu ressens, ce qui a déclenché l\'envie, et si tu veux dix minutes de pause. Au bout de quelques fois, je te dis ce qui revient.', '« J\'ai craqué » : on regarde ce qui peut se rattraper. Pour un achat en ligne, je te rappelle le délai de 14 jours pour changer d\'avis.', '« Mon chemin » : ta prochaine marche, une leçon d\'une minute par semaine, tes barrières, quelqu\'un sur qui compter.', 'Pour ceux qui partent de loin : le découvert autorisé n\'est jamais compté comme ton argent, je préviens avant la limite, et l\'objectif avance par petites marches.', 'Le jour de paie : « Ta paie, rangée » sépare ce qui va partir, ce qu\'il te faut pour vivre, et ce qui reste.', 'Quitter le débit différé : je calcule quand tu peux le faire sans découvert, et ton budget continue sans saut.', 'Tout marche pareil avec une carte à débit immédiat, et le jour du bilan se choisit.']},
   {d: '28 décembre 2026', s: 'Une semaine sans rien de noté n\'est plus « tenue » : elle est « à compléter ». Et pour te remettre à jour, un seul chiffre de ta banque suffit.', x: ['Plus de fausse félicitation. Une semaine vide, ou avec un long trou, n\'est ni gagnée ni perdue : elle est « à compléter ». Si tu n\'as vraiment rien dépensé, un bouton la valide. Tes progrès, ton « gardé », ton coach et ton bilan ne comptent plus que ce qui est vérifié.', '« Me remettre à jour » : donne le total de ta carte affiché par ta banque, je calcule ce qui manque et je l\'ajoute en une ligne. Tu peux aussi coller la liste, ou répondre « je ne sais plus ». Et en début de semaine, je te propose de faire le point en 30 secondes.', 'Quand tu recopies tes soldes, je les compare à tes notes. S\'il y a un écart, je te dis d\'où il vient sans doute : dépenses oubliées, virement ou paie pas notés, prélèvement pas encore passé.', 'Ton plafond de janvier ne te pénalise plus pour des oublis de décembre : les jours sans aucune note sont estimés, puis corrigés dès que tu recopies tes soldes.', '« Je ne sais pas comment le noter » (bouton +) : dis ce qui s\'est passé, avec tes mots. Payé pour un ami, partage, chèque, caution, vente, avance, frais refusé… tout a sa place.', 'Dépense exceptionnelle (garage, vétérinaire, impôt) : elle sort de ton compte sans casser ta semaine.', 'Rentrées régulières autres que la paie (loyer, pension, aide) : Réglages → Mon salaire et mes rentrées. Le jour venu, je te demande si c\'est bien arrivé.', '« Envie d\'acheter ? » : une pause d\'une minute avec tes vrais chiffres. Ensuite, tu décides.', 'Corrigé : en notant une dépense, l\'aperçu affichait aussi une ligne en « + » du même montant. Une paie déjà notée à la main n\'est plus ajoutée une deuxième fois par l\'import. Et après la bascule de ta carte, chaque débit est annoncé à sa vraie date. Et l\'import Excel n\'appelle plus aucun service extérieur.']},
@@ -2455,7 +2458,7 @@ function setupView(){
   let body = '';
   if (st === 0){
     body = `<h1>${FS ? 'Faisons connaissance' : 'Bienvenue'}${p.name ? ' ' + esc(p.name) : ''} ${em('👋')}</h1>
-      <p class="lead">En 5 minutes, je règle l'application pour toi. Ensuite, elle t'accompagne chaque jour, sans jugement :</p>
+      ${joinCard()}<p class="lead">En 5 minutes, je règle l'application pour toi. Ensuite, elle t'accompagne chaque jour, sans jugement :</p>
       <div class="tq"><span>1</span><div><b>Combien je peux dépenser aujourd'hui ?</b></div></div><div class="tq"><span>2</span><div><b>Combien j'ai vraiment ?</b></div></div><div class="tq"><span>3</span><div><b>Que faire quand l'envie d'acheter est trop forte ?</b></div></div>
       <label class="f" style="margin-top:1.25rem"><span>Ton prénom <span class="muted small">(facultatif)</span></span><input type="text" data-f="name" value="${esc(p.name || '')}" placeholder="ex. Camille" autocomplete="given-name"></label>
       <div class="f"><span style="font-weight:500">Qu'est-ce qui t'amène ? <span class="muted small">(plusieurs réponses possibles)</span></span>${whyChips()}</div>
@@ -2525,7 +2528,7 @@ function setupView(){
       <div class="tq"><span>${EMO() ? '✋' : '2'}</span><div><b>J'ai envie d'acheter</b> : une pause avant de décider.</div></div>
       <div class="tq"><span>${EMO() ? '🫂' : '3'}</span><div><b>J'ai craqué</b> : on regarde ce qui peut se rattraper, et on reprend.</div></div>`;
   }
-  return `<div class="setup">${dots}<div class="step">Étape ${st + 1} sur ${n + 1} · ${SETUP[st]}</div>${body}${nav}</div>`;
+  return `<div class="setup">${dots}<div class="step">Étape ${st + 1} sur ${n + 1} · ${SETUP[st]}</div>${st && !SY.key ? `<p style="margin:.5rem 0 1rem"><button class="btn ghost" data-act="join">${em('📲 ')}Retrouver mes comptes d'un autre appareil</button></p>` : ''}${body}${nav}</div>`;
 }
 /* « Bien démarrer » : 4 premiers pas, cochés tout seuls */
 function startCard(){
@@ -2951,7 +2954,7 @@ function syGuide(){
     <h3>3. Relier l'application</h3>
     ${ONLINE() ? `<p class="small">Colle ici tout le code copié à l'étape 2.6 :</p><textarea id="sycfg" rows="6" style="width:100%;font:.8125rem/1.4 ui-monospace,monospace" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };"></textarea>
       <button class="btn wide" data-act="sycfg" style="margin-top:.5rem">Enregistrer et continuer</button>`
-      : `<p class="small">${em('👉 ')}Cette étape se fait dans <strong>l'application en ligne</strong> (ton adresse github.io, ouverte avec Chrome), pas dans le fichier de ton ordinateur. Là-bas : écran d'accueil → <strong>J'ai déjà mes comptes</strong> → choisis <strong>mon-budget-donnees.json</strong>, puis Réglages → Ordinateur + téléphone.</p>`}`);
+      : `<p class="small">${em('👉 ')}Cette étape se fait dans <strong>l'application en ligne</strong> (ton adresse github.io, ouverte avec Chrome), pas dans le fichier de ton ordinateur. Là-bas : écran d'accueil → <strong>J'ai un fichier mon-budget-donnees.json</strong> → choisis ce fichier, puis Réglages → Ordinateur + téléphone.</p>`}`);
 }
 function syLockSheet(){
   const uid = SY.user ? SY.user.uid : '', R2 = `rules_version = '2';
@@ -2969,18 +2972,17 @@ service cloud.firestore {
     <p class="tiny muted" style="margin-top:.5rem">Si un jour tu changes de compte de synchronisation, reviens ici : les règles devront être recopiées.</p>`);
   SY.rules2 = R2; }
 function sySheetAdd(){
-  const link = location.href.split('#')[0] + '#sync=' + btoa(unescape(encodeURIComponent(JSON.stringify(SY.cfg)))).replace(/=+$/, '');
+  const link = cfgLink(), qr = qrSvg(link);
+  const byLink = `<p class="small">Copie ce lien et ouvre-le sur l'autre appareil (ou colle-le dans l'appli, bouton <strong>Retrouver mes comptes</strong>).</p><textarea id="sylink" rows="3" readonly style="width:100%;font:.8125rem/1.4 ui-monospace,monospace">${esc(link)}</textarea>
+    <button class="btn ${IS_MOBILE ? 'wide' : 'ghost'}" data-act="copylink" style="margin-top:.5rem">Copier le lien</button>`;
+  const byQr = !qr ? '' : `<ol class="gsteps"><li>Sur ton téléphone, ouvre l'<strong>appareil photo</strong> et vise ce carré.</li><li>Touche le lien qui apparaît.</li><li><strong>Android</strong> : Mon budget s'ouvre.<br><strong>iPhone</strong> : touche <strong>Copier</strong>, ouvre l'appli depuis son icône, touche <strong>Retrouver mes comptes</strong>, puis <strong>Coller</strong>.</li><li>Tape ton e-mail, ton mot de passe, puis ta phrase secrète. C'est tout.</li></ol><div class="qrb">${qr}</div>`;
   openSheet(`<div class="spread"><h2>${em('📲 ')}Ajouter un appareil</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
-    <ol class="gsteps"><li>Envoie-toi ce lien (mail, SMS, WhatsApp…) : il ne contient aucune donnée, seulement l'adresse de ton espace de stockage.</li>
-      <li>Ouvre-le sur ton téléphone avec <strong>Chrome</strong> (Android) ou <strong>Safari</strong> (iPhone).</li>
-      <li>Connecte-toi avec ton e-mail et ton mot de passe, puis tape ta phrase secrète.</li>
-      <li>Conseil : ajoute la page à ton écran d'accueil (Chrome : ⋮ → Ajouter à l'écran d'accueil · Safari : Partager → Sur l'écran d'accueil). Elle s'ouvre alors comme une appli.</li></ol>
-    <textarea id="sylink" rows="3" readonly style="width:100%;font:.8125rem/1.4 ui-monospace,monospace">${esc(link)}</textarea>
-    <button class="btn wide" data-act="copylink" style="margin-top:.5rem">Copier le lien</button>`);
+    ${IS_MOBILE || !qr ? byLink + (qr ? `<details class="back"><summary>Afficher un carré à scanner</summary>${byQr}</details>` : '') : byQr + `<details class="back"><summary>Sans appareil photo, ou pour un autre ordinateur</summary>${byLink}</details>`}
+    <p class="tiny muted" style="margin-top:.75rem">Ni le carré ni le lien ne contiennent tes comptes : seulement l'adresse de ton espace, illisible sans ton mot de passe et ta phrase.</p>`);
 }
 function syForm(){
   const st = SY.status;
-  if (!SY.cfg) return `<p class="small">Pour retrouver tes comptes sur ton téléphone et ton ordinateur, avec des données <strong>chiffrées</strong> que toi seul peux lire.</p><button class="btn" data-act="syguide">Mettre en place (15 min, une seule fois)</button>`;
+  if (!SY.cfg) return `<p class="small">Pour retrouver tes comptes sur ton téléphone et ton ordinateur, avec des données <strong>chiffrées</strong> que toi seul peux lire.</p><div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn" data-act="join">C'est déjà en place ailleurs : retrouver mes comptes</button><button class="btn ghost" data-act="syguide">Première fois : mettre en place (15 min)</button></div>`;
   if (st === 'load' || (st === 'off' && SY.cfg)) return `<p class="small">Connexion au service de synchronisation…</p>`;
   if (st === 'login') return `<p class="small">Connecte-toi au compte de synchronisation. <span class="muted">Ce n'est pas ta phrase secrète : c'est un simple identifiant.</span></p>
     <label class="f"><span>E-mail</span><input id="syem" type="email" autocomplete="username" value="${esc((syGet() || {}).email || '')}"></label>
@@ -3005,12 +3007,67 @@ function syForm(){
     <p class="small">Compte : <strong>${esc((SY.user && SY.user.email) || '')}</strong> · espace <strong>${esc((SY.cfg || {}).projectId || '')}</strong>. Tes comptes sont chiffrés sur cet appareil avant d'être envoyés : le service qui les stocke ne peut pas les lire.</p>
     <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn" data-act="syadd">Ajouter un appareil</button><button class="btn ghost" data-act="sylock">Réserver l'espace à mon compte</button><button class="btn ghost" data-act="sylogout">Déconnecter cet appareil</button></div>`;
 }
+/* cet appareil est neuf, mais les comptes existent déjà ailleurs : on les fait venir, sans répondre à aucune question */
+const joinCard = () => SY.key ? '' : `<div class="bulb joinc"><span aria-hidden="true">📲</span><span><b>Tu as déjà tes comptes sur un autre appareil ?</b> Ne réponds à aucune question : fais-les venir ici.<button class="btn" data-act="join">Retrouver mes comptes</button></span></div>`;
+function openJoin(){
+  openSheet(`<div class="spread"><h2>${em('📲 ')}Retrouver mes comptes</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
+    <ol class="gsteps"><li>Sur l'appareil où tes comptes sont déjà : <strong>Réglages</strong> → <strong>Ordinateur + téléphone</strong> → <strong>Ajouter un appareil</strong>.</li>
+      <li>${IS_MOBILE ? `Avec l'<strong>appareil photo</strong> de ce téléphone, vise le carré affiché et touche le lien.${IS_IOS ? ' Sur la page qui s\'ouvre, touche <strong>Copier</strong>, puis reviens ici.' : ' Mon budget s\'ouvre, prêt à te connecter : la suite se passe là-bas.'}` : 'Touche <strong>Copier le lien</strong> et envoie-le-toi sur cet appareil.'}</li>
+      <li>${IS_MOBILE && !IS_IOS ? 'Le carré ne marche pas ? Envoie-toi le lien, copie-le, puis touche' : 'Touche'} <strong>Coller</strong>.</li></ol>
+    <button class="btn wide" data-act="joinpaste">${em('📋 ')}Coller</button>
+    <label class="f" style="margin-top:.75rem"><span class="small">Ou colle le lien ici toi-même</span><textarea id="joinx" rows="2" style="width:100%;font:.8125rem/1.4 ui-monospace,monospace" placeholder="https://…#sync=…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+    <button class="btn ghost" data-act="joingo">Continuer</button>
+    <p class="tiny muted" style="margin-top:.75rem">Il te faudra ensuite l'e-mail et le mot de passe de ta synchronisation, puis ta phrase secrète. Ce lien ne contient aucun de tes comptes.</p>`); }
+function joinWith(txt){ const c = cfgIn(txt); if (!c){ toast('Ce n\'est pas le bon lien. Il se trouve dans Réglages → Ordinateur + téléphone → Ajouter un appareil.'); return; }
+  const cur = (syGet() || {}).cfg; closeSheet();
+  if (cur && cur.projectId !== c.projectId){ SY.ask = c; syAskCfg(); return; }
+  if (!cur) sySet(Object.assign(syGet() || {}, {cfg: c})); if (SY.app && !cur){ location.reload(); return; }
+  if (S.prof && S.prof.onboarded){ openSec = 'sync'; view = 'settings'; } render(); syInit(); window.scrollTo(0, 0); }
+/* carré à scanner (QR), dessiné ici : octets, correction L, versions 1 à 20. Aucun service extérieur. */
+function qrSvg(txt){
+  const by = [...new TextEncoder().encode(txt)], EC = [7,10,15,20,26,18,20,24,30,18,20,24,26,30,22,24,28,30,28,28], NB = [1,1,1,1,1,2,2,2,2,4,4,4,4,4,6,6,6,6,7,8];
+  const raw = v => { let r = (16 * v + 128) * v + 64; if (v > 1){ const a = Math.floor(v / 7) + 2; r -= (25 * a - 10) * a - 55; if (v > 6) r -= 36; } return r >> 3; };
+  let v = 1; while (v <= 20 && raw(v) - EC[v - 1] * NB[v - 1] < by.length + (v > 9 ? 3 : 2)) v++; if (v > 20) return '';
+  const cap = raw(v) - EC[v - 1] * NB[v - 1], bits = [], push = (x, n) => { for (let i = n - 1; i >= 0; i--) bits.push(x >>> i & 1); };
+  push(4, 4); push(by.length, v > 9 ? 16 : 8); by.forEach(x => push(x, 8)); push(0, Math.min(4, cap * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+  const D = []; for (let i = 0; i < bits.length; i += 8) D.push(parseInt(bits.slice(i, i + 8).join(''), 2)); for (let q = 0xEC; D.length < cap; q ^= 0xEC ^ 0x11) D.push(q);
+  const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--){ z = z << 1 ^ (z >>> 7) * 0x11D; z ^= (y >>> i & 1) * x; } return z; };
+  const e = EC[v - 1], nb = NB[v - 1], G = Array(e).fill(0); G[e - 1] = 1; for (let i = 0, r = 1; i < e; i++){ for (let j = 0; j < e; j++){ G[j] = mul(G[j], r); if (j + 1 < e) G[j] ^= G[j + 1]; } r = mul(r, 2); }
+  const sh = nb - raw(v) % nb, len = Math.floor(raw(v) / nb) - e, B = [], X = []; for (let i = 0, k = 0; i < nb; i++){ const d = D.slice(k, k += len + (i < sh ? 0 : 1)), r = Array(e).fill(0); for (const b of d){ const f = b ^ r.shift(); r.push(0); G.forEach((c, j) => r[j] ^= mul(c, f)); } B.push(d); X.push(r); }
+  const W = []; for (let i = 0; i <= len; i++) B.forEach(b => { if (i < b.length) W.push(b[i]); }); for (let i = 0; i < e; i++) X.forEach(x => W.push(x[i]));
+  const n = v * 4 + 17, M = Array.from({length: n}, () => Array(n).fill(0)), F = Array.from({length: n}, () => Array(n).fill(0)), set = (x, y, b) => { if (x >= 0 && y >= 0 && x < n && y < n){ M[y][x] = b ? 1 : 0; F[y][x] = 1; } };
+  for (let i = 0; i < n; i++){ set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [n - 4, 3], [3, n - 4]]) for (let y = -4; y < 5; y++) for (let x = -4; x < 5; x++){ const d = Math.max(Math.abs(x), Math.abs(y)); set(cx + x, cy + y, d !== 2 && d !== 4); }
+  if (v > 1){ const a = Math.floor(v / 7) + 2, st = Math.ceil((v * 4 + 4) / (a * 2 - 2)) * 2, A = [6]; for (let q = n - 7; A.length < a; q -= st) A.splice(1, 0, q);
+    A.forEach((cx, i) => A.forEach((cy, j) => { if ((!i && !j) || (!i && j === a - 1) || (i === a - 1 && !j)) return; for (let y = -2; y < 3; y++) for (let x = -2; x < 3; x++) set(cx + x, cy + y, Math.max(Math.abs(x), Math.abs(y)) !== 1); })); }
+  if (v > 6){ let r = v; for (let i = 0; i < 12; i++) r = r << 1 ^ (r >>> 11) * 0x1F25; const b = v << 12 | r; for (let i = 0; i < 18; i++){ const a = n - 11 + i % 3, c = Math.floor(i / 3); set(a, c, b >>> i & 1); set(c, a, b >>> i & 1); } }
+  const fmt = m => { const d = 1 << 3 | m; let r = d; for (let i = 0; i < 10; i++) r = r << 1 ^ (r >>> 9) * 0x537; const b = (d << 10 | r) ^ 0x5412, g = i => b >>> i & 1;
+    for (let i = 0; i < 6; i++) set(8, i, g(i)); set(8, 7, g(6)); set(8, 8, g(7)); set(7, 8, g(8)); for (let i = 9; i < 15; i++) set(14 - i, 8, g(i)); for (let i = 0; i < 8; i++) set(n - 1 - i, 8, g(i)); for (let i = 8; i < 15; i++) set(8, n - 15 + i, g(i)); set(8, n - 8, 1); };
+  fmt(0); let k = 0; for (let R = n - 1; R > 0; R -= 2){ if (R === 6) R = 5; for (let q = 0; q < n; q++) for (let j = 0; j < 2; j++){ const x = R - j, y = (R + 1 & 2) ? q : n - 1 - q; if (!F[y][x] && k < W.length * 8){ M[y][x] = W[k >> 3] >>> 7 - (k & 7) & 1; k++; } } }
+  const Q = [(x, y) => (x + y) % 2, (x, y) => y % 2, x => x % 3, (x, y) => (x + y) % 3, (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2, (x, y) => x * y % 2 + x * y % 3, (x, y) => (x * y % 2 + x * y % 3) % 2, (x, y) => ((x + y) % 2 + x * y % 3) % 2];
+  const flip = m => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!F[y][x] && !Q[m](x, y)) M[y][x] ^= 1; };
+  const cost = () => { let c = 0, on = 0; for (const T of [M, M[0].map((_, i) => M.map(r => r[i]))]) for (const r of T){ const s = r.join(''); for (const z of s.match(/0{5,}|1{5,}/g) || []) c += z.length - 2; c += 40 * (s.match(/(?=00001011101|10111010000)/g) || []).length; }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ on += M[y][x]; if (x && y && M[y][x] === M[y - 1][x] && M[y][x] === M[y][x - 1] && M[y][x] === M[y - 1][x - 1]) c += 3; } return c + 10 * Math.floor(Math.abs(on / n / n - .5) * 20); };
+  let best = 0, bc = 1e9; for (let m = 0; m < 8; m++){ fmt(m); flip(m); const c = cost(); if (c < bc){ bc = c; best = m; } flip(m); } fmt(best); flip(best);
+  let p = ''; M.forEach((r, y) => r.forEach((b, x) => { if (b) p += `M${x + 4} ${y + 4}h1v1h-1z`; }));
+  return `<svg class="qr" viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="Carré à scanner avec l'appareil photo du téléphone" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${p}" fill="#000"/></svg>`; }
 /* premier écran sur un appareil qui arrive par le lien « Ajouter un appareil » */
-function syJoinView(){ const pj = ((SY.cfg || (syGet() || {}).cfg) || {}).projectId || ''; return `<section class="card" style="max-width:34rem;margin:1.5rem auto"><h1>${em('📲 ')}Retrouver mes comptes</h1><p class="tiny muted" style="margin-top:-.25rem">Espace de stockage : <strong>${esc(pj)}</strong>. Si ce nom ne te dit rien, n'entre ni ton e-mail ni ta phrase.</p>${syForm()}
+function syJoinView(){ const pj = ((SY.cfg || (syGet() || {}).cfg) || {}).projectId || '';
+  if (IS_IOS && IS_MOBILE && !STAND() && !SY.saf && !SY.user) return `<section class="card" style="max-width:34rem;margin:1.5rem auto"><h1>${em('📲 ')}Encore deux gestes</h1><p>Sur iPhone, l'appli de l'écran d'accueil et Safari ne partagent rien. Il faut donc lui passer le lien :</p>
+    <button class="btn gbig" data-act="joincopy">${em('📋 ')}Copier</button>
+    <ol class="gsteps"><li>Touche <strong>Copier</strong> ci-dessus.</li><li>Ouvre <strong>Mon budget</strong> depuis son icône, touche <strong>Retrouver mes comptes</strong>, puis <strong>Coller</strong>.</li></ol>
+    <p class="small muted">Pas encore d'icône ? Ici, bouton <b>Partager</b> (le carré avec une flèche) → <b>« Sur l'écran d'accueil »</b>.</p>
+    <p class="tiny muted"><button class="link small" data-act="joinsaf">Je préfère rester dans Safari</button></p></section>`;
+  return `<section class="card" style="max-width:34rem;margin:1.5rem auto"><h1>${em('📲 ')}Retrouver mes comptes</h1><p class="tiny muted" style="margin-top:-.25rem">Espace de stockage : <strong>${esc(pj)}</strong>. Si ce nom ne te dit rien, n'entre ni ton e-mail ni ta phrase.</p>${syForm()}
   <p class="tiny muted" style="margin-top:1.25rem">Tu préfères utiliser l'application sur cet appareil seulement ? <button class="link small" data-act="sycfgoff">Continuer sans synchronisation</button></p></section>`; }
 async function syAct(a, b){
   const v = id => (($('#' + id) || {}).value || '').trim(); SY.err = '';
   if (a === 'syguide'){ syGuide(); return true; }
+  if (a === 'join'){ openJoin(); return true; }
+  if (a === 'joingo'){ joinWith(v('joinx')); return true; }
+  if (a === 'joinpaste'){ let t = ''; try { t = await navigator.clipboard.readText(); } catch(e){} if (t) joinWith(t); else { toast('Colle le lien dans la case, puis touche Continuer.'); const x = $('#joinx'); if (x) x.focus(); } return true; }
+  if (a === 'joincopy'){ SY.cfg = SY.cfg || (syGet() || {}).cfg; const t = cfgLink(); try { await navigator.clipboard.writeText(t); toast(em('✅ ') + 'Copié. Ouvre maintenant Mon budget depuis son icône.'); } catch(e){ openSheet(`<h2>Copie ce lien</h2><textarea id="sylink" rows="4" readonly style="width:100%">${esc(t)}</textarea>`); $('#sylink').select(); } return true; }
+  if (a === 'joinsaf'){ SY.saf = true; render(); return true; }
   if (a === 'copyrules'){ try { await navigator.clipboard.writeText(RULES); toast('Règles copiées.'); } catch(e){ toast('Sélectionne le texte et copie-le.'); } return true; }
   if (a === 'copylink'){ const t = $('#sylink'); try { await navigator.clipboard.writeText(t.value); toast('Lien copié : envoie-le-toi.'); } catch(e){ t.select(); toast('Lien sélectionné : copie-le.'); } return true; }
   if (a === 'sycfg'){ const c = parseCfg(v('sycfg')); if (!c){ toast('Je ne trouve pas apiKey, projectId et appId dans ce texte : recopie tout le bloc firebaseConfig.'); return true; }
@@ -3056,10 +3113,18 @@ function verApply(){ if (saveT){ clearTimeout(saveT); saveT = null; saveProf(); 
 (function(){ const u = new URL(location.href); if (u.searchParams.has('maj') || u.searchParams.has('v')){ u.searchParams.delete('maj'); u.searchParams.delete('v'); history.replaceState(null, '', u.pathname + u.search + location.hash); } })();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verCheck(); else verAuto(); });
 setTimeout(verCheck, 700); setInterval(verCheck, 3600000);
-function syHash(){ const m = location.hash.match(/^#sync=([A-Za-z0-9+/_-]+)/); if (!m) return false; let got = false;
-  try { const c = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))))), cur = (syGet() || {}).cfg;
-    const okc = c && typeof c === 'object' && ['apiKey', 'projectId', 'appId'].every(k => typeof c[k] === 'string' && /^[\w:.\-]{3,120}$/.test(c[k]));
-    if (okc){ const clean = {}; for (const k of ['apiKey', 'authDomain', 'projectId', 'appId', 'storageBucket', 'messagingSenderId']) if (typeof c[k] === 'string') clean[k] = c[k].slice(0, 200);
+function cfgClean(c){ if (!(c && typeof c === 'object' && ['apiKey', 'projectId', 'appId'].every(k => typeof c[k] === 'string' && /^[\w:.\-]{3,120}$/.test(c[k])))) return null;
+  const clean = {}; for (const k of ['apiKey', 'authDomain', 'projectId', 'appId', 'storageBucket', 'messagingSenderId']) if (typeof c[k] === 'string') clean[k] = c[k].slice(0, 200); return clean; }
+/* retrouve l'adresse de l'espace dans ce qui est collé : lien entier, lien coupé par une messagerie, lien réécrit par Outlook, ou bloc firebaseConfig */
+function cfgIn(txt){ const t = String(txt || '').replace(/%23/gi, '#').replace(/%3D/gi, '=').replace(/%2B/gi, '+').replace(/%2F/gi, '/');
+  for (const s of [t, t.replace(/\s+/g, '')]){ const m = s.match(/#sync=([A-Za-z0-9+/_-]+)/) || s.trim().match(/^([A-Za-z0-9+/_-]{80,})=*$/); if (!m) continue;
+    try { const b = m[1].replace(/-/g, '+').replace(/_/g, '/'), j = atob(b.slice(0, b.length - (b.length % 4 === 1 ? 1 : 0))), c = cfgClean(JSON.parse(decodeURIComponent(escape(j.slice(0, j.lastIndexOf('}') + 1))))); if (c) return c; } catch(e){} }
+  return cfgClean(parseCfg(txt)); }
+const cfgLink = () => { const c = SY.cfg || {}, s = {}; for (const k of ['apiKey', 'authDomain', 'projectId', 'appId']) if (c[k]) s[k] = c[k];
+  return location.href.split('#')[0].split('?')[0] + (/[?&]synctest/.test(location.search) ? '?synctest' : '') + '#sync=' + btoa(unescape(encodeURIComponent(JSON.stringify(s)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+function syHash(){ if (!/^#sync=/.test(location.hash)) return false; let got = false;
+  try { const clean = cfgIn(location.hash), cur = (syGet() || {}).cfg;
+    if (clean){
       /* un lien ne remplace jamais en silence un espace déjà relié : il pourrait venir de quelqu'un d'autre */
       if (cur && cur.projectId !== clean.projectId) SY.ask = clean; else if (!cur){ sySet(Object.assign(syGet() || {}, {cfg: clean})); got = true; } } } catch(e){}
   history.replaceState(null, '', location.pathname + location.search); return got; }
@@ -3829,7 +3894,7 @@ document.addEventListener('click', e => {
   if (a === 'close'){ closeSheet(); return; }
   if (a === 'wake'){ location.reload(); return; }
   if (a === 'upd'){ verApply(); return; }
-  if (/^sy[a-z]+$|^copy(rules2?|link)$/.test(a)){ syAct(a, b); return; }
+  if (/^sy[a-z]+$|^join|^copy(rules2?|link)$/.test(a)){ syAct(a, b); return; }
   if (a === 'help'){ openHelp(b.dataset.h); return; }
   if (a === 'news'){ openNews(); render(); return; }
   if (a === 'allacts'){ actsAll = !actsAll; render(); return; }
@@ -4085,7 +4150,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeHelp(
   if (e.key === 'Enter' && draft && ['amt','note','pname','pn','pday','wname'].includes(e.target.id)){ e.preventDefault(); saveDraft(); } });
 $('#fab').addEventListener('click', () => openAdd());
 
-window.__monBudget = {get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
+window.__monBudget = {qrSvg, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
 view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
 initStore();
 }
