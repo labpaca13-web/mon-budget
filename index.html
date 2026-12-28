@@ -488,7 +488,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function idb(){ return new Promise((res, rej) => { const r = indexedDB.open('monbudget', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 async function idbGet(){ try { const d = await Promise.race([idb(), new Promise((_, rej) => setTimeout(() => rej(new Error('idb lente')), 2500))]); return await new Promise(res => { const q = d.transaction('h').objectStore('h').get('file'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch(e){ return null; } }
 async function idbSet(h){ try { const d = await idb(); d.transaction('h', 'readwrite').objectStore('h').put(h, 'file'); } catch(e){} }
-function updSaved(){ const el = $('#saved'); if (!el) return;
+function updSaved(){ const lb = $('#lbar'); if (lb && S.prof){ const h = linkBar(); if (lb.dataset.h !== String(hsh(h))){ lb.dataset.h = hsh(h); lb.innerHTML = h; } }
+  const el = $('#saved'); if (!el) return;
   let st = ''; try { st = syText(); } catch(e){}
   el.textContent = st ? st : S.mode !== 'local' ? '' : (fileOK ? '✓ Enregistré dans ' + fileH.name + (lastSaved ? ' à ' + pad(lastSaved.getHours()) + ':' + pad(lastSaved.getMinutes()) : '') : (FS && S.prof && S.prof.onboarded ? '⚠ Pas encore relié à un fichier' : '')); }
 function fileWriteSoon(){
@@ -2217,7 +2218,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.28e', SCHEMA = 8;
+const APPVER = '2026.12.28f', SCHEMA = 8;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2243,6 +2244,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '28 décembre 2026 (6)', s: 'Plus de fausse alerte : un appareil synchronisé ne te demande plus de relier un fichier.', x: ['Le message « Tes comptes ne sont gardés que dans la mémoire de Chrome » s\'affichait à tort sur un ordinateur bien synchronisé. Il a disparu.', 'Si un appareil se déconnecte vraiment, un message le dit, avec un bouton « Me reconnecter ».']},
   {d: '28 décembre 2026 (5)', s: 'Moins de rappels : quand tes appareils sont synchronisés, une seule copie par mois suffit.', x: ['Sur le téléphone synchronisé, plus aucun rappel de sauvegarde.', 'Sur l\'ordinateur, un rappel par mois, pas plus.']},
   {d: '28 décembre 2026 (4)', s: 'Un nouvel appareil ne te repose plus les questions du début : il va chercher tes comptes.', x: ['Nouveau bouton « Retrouver mes comptes », dès le premier écran.', 'Pour ajouter un téléphone : un carré à viser avec l\'appareil photo, plus de lien à s\'envoyer.', 'iPhone : l\'appli de l\'écran d\'accueil peut maintenant se connecter elle-même.']},
   {d: '28 décembre 2026 (3)', s: 'Plus légère, plus rapide, et elle se met à jour toute seule. Pour noter une dépense : le montant, une touche, c\'est fait.', x: ['Noter une dépense : tape le montant, touche la catégorie, c\'est enregistré. Le reste est derrière « Plus de détails ».', 'Les mises à jour se font toutes seules, sans bandeau ni bouton, sur tous tes appareils.', 'Une vraie appli : installe-la sur ton téléphone et ton ordinateur, elle s\'ouvre tout de suite, même sans réseau. Sur Android et ordinateur, un appui long (ou un clic droit) sur l\'icône ouvre directement « J\'ai dépensé ».', 'Accueil allégé : le chiffre du jour, ce que tu as vraiment, ta semaine, une seule chose à faire.']},
@@ -2814,7 +2816,7 @@ async function syInit(){
     SY.auth.onAuthStateChanged(async u => { if (S.asleep) return; SY.user = u || null; SY.meta = undefined; if (!u){ syStop(); SY.status = 'login'; updSaved(); render(); return; }
       SY.key = SY.key || await keyLoad();
       if (SY.key && await syCheckKey(SY.key) === false){ SY.key = null; await keyStore(null); sySet(Object.assign(syGet() || {}, {on: false})); }
-      if (!SY.key){ SY.status = 'phrase'; updSaved(); render(); return; } if (!syOn()) sySet(Object.assign(syGet() || {}, {on: true})); syAttach(); }); }
+      if (!SY.key){ SY.status = 'phrase'; updSaved(); render(); return; } if (!syOn()) sySet(Object.assign(syGet() || {}, {on: true})); syAttach(); if ($('#syem') || $('#syph')){ if (document.activeElement) document.activeElement.blur(); syRender(); } }); }
 }
 function syStop(){ for (const u of SY.unsub) try { u(); } catch(e){} SY.unsub = []; SY.R = {}; SY.have = {}; SY.pend = {}; SY.dec = {}; }
 const syOff = () => navigator.onLine === false || SY.off;
@@ -3065,6 +3067,7 @@ async function syAct(a, b){
   const v = id => (($('#' + id) || {}).value || '').trim(); SY.err = '';
   if (a === 'syguide'){ syGuide(); return true; }
   if (a === 'join'){ openJoin(); return true; }
+  if (a === 'sygo'){ closeSheet(); openSec = 'sync'; go('settings'); const s = $('#syem') || $('#syph') || $('#app [data-act=join]'); if (s) s.scrollIntoView({block: 'center'}); return true; }
   if (a === 'joingo'){ joinWith(v('joinx')); return true; }
   if (a === 'joinpaste'){ let t = ''; try { t = await navigator.clipboard.readText(); } catch(e){} if (t) joinWith(t); else { toast('Colle le lien dans la case, puis touche Continuer.'); const x = $('#joinx'); if (x) x.focus(); } return true; }
   if (a === 'joincopy'){ SY.cfg = SY.cfg || (syGet() || {}).cfg; const t = cfgLink(); try { await navigator.clipboard.writeText(t); toast(em('✅ ') + 'Copié. Ouvre maintenant Mon budget depuis son icône.'); } catch(e){ openSheet(`<h2>Copie ce lien</h2><textarea id="sylink" rows="4" readonly style="width:100%">${esc(t)}</textarea>`); $('#sylink').select(); } return true; }
@@ -3142,6 +3145,17 @@ const VIEWS = ['today','ops','path','months','settings'];
 function go(v){ view = VIEWS.includes(v) ? v : 'today'; if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view); render(); window.scrollTo(0,0); }
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== view && VIEWS.includes(h)){ view = h; render(); } });
 
+/* où vivent tes comptes ? Rien à dire si l'appareil est synchronisé (ou en train de se connecter) ; sinon, une seule action claire. */
+function linkBar(){
+  if (SY.key) return '';
+  const bar = (t, x, btn) => `<p class="hint row" style="justify-content:space-between"><span><strong>${t}</strong> ${x}</span><span class="row" style="gap:.5rem;flex-wrap:wrap">${btn}</span></p>`;
+  if ((syGet() || {}).cfg) return SY.status === 'login' || SY.status === 'phrase' ? bar(em('🔌 ') + 'Cet appareil n\'est plus connecté à tes autres appareils.', 'Ce que tu notes ici reste ici en attendant.', '<button class="btn" data-act="sygo">Me reconnecter</button>') : '';
+  if (fileOK) return '';
+  if (FS) return allOps().length ? bar(em('📍 ') + 'Tes comptes ne sont gardés que sur cet ordinateur.', 'Relie-le à ton téléphone, ou à un fichier : ils seront à l\'abri tout seuls.', '<button class="btn" data-act="sygo">Relier mes appareils</button><button class="btn ghost" data-act="asklink">Relier un fichier</button>')
+    : '<p class="hint row" style="justify-content:space-between"><span><strong>Important :</strong> tes comptes ne sont pas encore enregistrés dans un fichier. Fais-le une fois, c\'est ce qui les protège.</span><button class="btn" data-act="asklink">Enregistrer dans un fichier</button></p>';
+  return UI().fsNote && dayDiff(todayISO(), UI().fsNote) < 30 ? '' : '<p class="notice" style="--acc:var(--gold)">' + chip('alert') + '<span class="tx">' + (IS_MOBILE
+    ? 'Sur cet appareil, tes comptes sont gardés dans le navigateur, pas dans un fichier. Fais une sauvegarde chaque mois (Réglages → Mes données).'
+    : 'Ce navigateur ne sait pas écrire dans un fichier. ' + openWith() + ' En attendant, fais une sauvegarde chaque mois (Réglages → Mes données).') + '</span><button class="btn ghost" data-act="fsnote">Compris</button></p>'; }
 function render(){ { const bf = document.getElementById('bootfail'); if (bf && S.ready) bf.hidden = true; } RN++;
   const app = $('#app');
   document.querySelectorAll('[data-go]').forEach(b => b.setAttribute('aria-current', b.dataset.go === view ? 'page' : 'false'));
@@ -3159,11 +3173,7 @@ function render(){ { const bf = document.getElementById('bootfail'); if (bf && S
   S.prof.journey = Object.assign(jdef(), S.prof.journey || {}); for (const f of S.prof.fixed) if (isPlan(f) && f.wish && !f.wAt){ f.wAt = todayISO(); saveSoon(); }
   compute(); $('#fab').hidden = false; document.body.classList.remove('nofab');
   const banner = S.conflict ? `<p class="hint row" style="justify-content:space-between;border:2px solid var(--gold)"><span><strong>${em('🔄 ')}Tes comptes ont été modifiés sur un autre appareil</strong> (ou dans une autre fenêtre). Pour ne rien écraser, ta dernière modification ici n'a pas été enregistrée. Recharge, puis refais-la si besoin.</span><button class="btn" data-act="reloadfile">Recharger mes comptes</button></p>`
-    : S.mode === 'local' ? (fileOK || SY.key ? '' : (FS ? (allOps().length ? '<p class="hint row" style="justify-content:space-between"><span><strong>⚠ Tes comptes ne sont gardés que dans la mémoire de Chrome.</strong> Aucun fichier n\'est relié : une copie faite à la main ne se met pas à jour toute seule. Relie un fichier une fois, il s\'enregistrera ensuite à chaque changement.</span><button class="btn" data-act="asklink">Relier mon fichier</button></p>'
-          : '<p class="hint row" style="justify-content:space-between"><span><strong>Important :</strong> tes comptes ne sont pas encore enregistrés dans un fichier. Fais-le une fois, c\'est ce qui les protège.</span><button class="btn" data-act="asklink">Enregistrer dans un fichier</button></p>')
-      : (UI().fsNote && dayDiff(todayISO(), UI().fsNote) < 30 ? '' : '<p class="notice" style="--acc:var(--gold)">' + chip('alert') + '<span class="tx">' + (IS_MOBILE
-          ? 'Sur cet appareil, tes comptes sont gardés dans le navigateur, pas dans un fichier. Fais une sauvegarde chaque mois (Réglages → Mes données).'
-          : 'Ce navigateur ne sait pas écrire dans un fichier. ' + openWith() + ' En attendant, fais une sauvegarde chaque mois (Réglages → Mes données).') + '</span><button class="btn ghost" data-act="fsnote">Compris</button></p>'))) : (S.dbErr ? '<p class="hint">Connexion perdue : recharge la page pour retrouver tes données.</p>' : '');
+    : S.mode === 'local' ? `<div id="lbar">${linkBar()}</div>` : (S.dbErr ? '<p class="hint">Connexion perdue : recharge la page pour retrouver tes données.</p>' : '');
   const upd = newVer && verBar ? `<p class="hint row" style="justify-content:space-between;border:2px solid var(--mint)"><span><strong>${em('✨ ')}Une nouvelle version de Mon budget est en ligne.</strong> Rien à retaper : tes comptes, ta connexion et ta phrase secrète restent en place.</span><button class="btn" data-act="upd">Mettre à jour</button></p>` : '';
   app.innerHTML = upd + banner + ({today: todayView, ops: opsView, path: pathView, months: monthsView, settings: settingsView}[view])(); runDo();
   if (!S.prof.tourSeen && !tourOn && !$('#sheet').classList.contains('open')){ tourOn = true; setTimeout(() => { if ($('#sheet').classList.contains('open')){ tourOn = false; return; } openTour(0); }, 450); }
@@ -3187,9 +3197,9 @@ function runDo(){ const d = doOnce; if (!d || !S.ready || !S.prof || !S.prof.onb
 /* rappel de copie de sécurité : tous les 30 jours, seulement s'il y a des données */
 function bkNag(){
   const p = P(), n = allOps().length; if (S.mode !== 'local' || (n < (FS ? 5 : 1) && p.fixed.length < 3)) return '';
-  const last = p.lastBk, days = last ? dayDiff(todayISO(), last) : null; if (days != null && days < (FS || SY.key ? 30 : 7)) return '';
-  if (SY.key && IS_MOBILE) return '';   /* synchronisé : tout est déjà en double, le rappel mensuel reste sur l'ordinateur */
-  if (SY.key) return `<div class="act k k-due">${chip('shield')}<div class="ab"><strong>Ta copie du mois</strong><div class="small muted">Tes comptes se sauvegardent déjà tout seuls sur tes appareils. Cette copie sert si tu oublies ta phrase secrète ou après une fausse manœuvre. Range-la dans un endroit personnel, et supprime la précédente.</div></div><button class="btn" data-act="backup">Faire une copie</button></div>`;
+  const last = p.lastBk, days = last ? dayDiff(todayISO(), last) : null; if (days != null && days < (FS || syOn() ? 30 : 7)) return '';
+  if (syOn() && IS_MOBILE) return '';   /* synchronisé : tout est déjà en double, le rappel mensuel reste sur l'ordinateur */
+  if (syOn()) return `<div class="act k k-due">${chip('shield')}<div class="ab"><strong>Ta copie du mois</strong><div class="small muted">Tes comptes se sauvegardent déjà tout seuls sur tes appareils. Cette copie sert si tu oublies ta phrase secrète ou après une fausse manœuvre. Range-la dans un endroit personnel, et supprime la précédente.</div></div><button class="btn" data-act="backup">Faire une copie</button></div>`;
   return `<div class="act k k-due">${chip('shield')}<div class="ab"><strong>Copie de sécurité</strong><div class="small muted">${last ? 'Ta dernière copie de sécurité date de ' + days + ' jours.' : 'Tu n\'as encore aucune copie de sécurité de tes comptes.'} Une copie prend 2 secondes et te protège d'une fausse manœuvre.</div></div><button class="btn" data-act="backup">Faire une copie</button></div>`;
 }
 function todayView(){
