@@ -616,7 +616,7 @@ const cutOf = (acc, d) => { const c = rawCut(acc, d), o = chgCut(acc); if (o && 
 function allOps(){ return Object.values(S.buckets).flat(); }
 function opMonth(op){
   const day = +op.d.slice(8,10); let cut = null, why = '';
-  if (op.kind === 'in'){ if (op.cat === 'salaire' || op.cat === 'prime'){ cut = num(P().salary.cut) || null; why = 'paie reçue à partir du ' + cut + ' : elle finance le mois suivant'; } }
+  if (op.kind === 'in'){ if (op.cat === 'salaire' && op.pm) return {k: op.pm, why: ''}; if (op.cat === 'salaire' || op.cat === 'prime'){ cut = num(P().salary.cut) || null; why = 'paie reçue à partir du ' + cut + ' : elle finance le mois suivant'; } }
   else { const a = accOf(op.acc); cut = op.imm ? null : cutOf(a, op.d); why = 'carte à débit différé (' + (a ? a.name : '') + ') : achat à partir du ' + cut; }
   const k = keyOf(op.d);
   return (cut && day >= cut) ? {k: addM(k,1), why} : {k, why:''};
@@ -989,9 +989,36 @@ function encLine(TB){ if (!TB.encT) return '';
   const accs = Object.keys(TB.enc).map(id => (accOf(id) || {}).name).filter(Boolean);
   return `<p class="small" style="margin-top:.5rem"><strong>${E(TB.encT)}</strong> déjà payés par carte${accs.length === 1 ? ' (' + esc(accs[0]) + ')' : ''} partiront ${encWhen(TB.encD)} : ils ne sont plus à toi.</p>`; }
 /* ce qui part encore AVANT la prochaine paie (crédits, prélèvements, virements programmés) */
-function nextPay(t){ const p = P(), c = num(p.salary.cut);
+/* une paie reçue en fin de mois sert au mois suivant : on suit la dernière paie notée, sinon le réglage. */
+function payFor(d){ const k = keyOf(d); if (+d.slice(8) < 15) return k; const L = allOps().filter(o => o.kind === 'in' && o.cat === 'salaire' && o.pm && +o.d.slice(8) >= 15).sort((a, b) => a.d < b.d ? 1 : -1)[0];
+  return L ? addM(k, Math.max(0, Math.min(1, mDiff(keyOf(L.d), L.pm)))) : opMonth({kind: 'in', cat: 'salaire', d}).k; }
+const payOpts = d => +d.slice(8) < 15 ? null : [keyOf(d), addM(keyOf(d), 1)];
+/* la paie sert au mois suivant : le réglage suit, pour que les paies à venir soient prévues au bon endroit */
+function paySync(op){ const c = num(P().salary.cut), n = +op.d.slice(8); if (op.pm && op.pm > keyOf(op.d) && (!c || c > n)) P().salary.cut = n; }
+function payForHtml(d){ if (d.kind !== 'in' || d.cat !== 'salaire' || !d.d) return ''; const L = payOpts(d.d); if (!L){ d.pm = null; return ''; } if (!L.includes(d.pm)) d.pm = payFor(d.d);
+  return `<div class="f"><span style="font-weight:500">Cette paie sert à vivre en</span><div class="seg" style="margin-top:.5rem">${L.map(k => `<button data-act="paym" data-v="${k}" aria-pressed="${d.pm === k}">${esc(MOIS[+k.slice(5) - 1])}</button>`).join('')}</div></div>`; }
+/* deux pièges qui faussent un mois : une paie rangée ailleurs que dans « Salaire » (elle s'ajoute à l'estimation), ou notée deux fois */
+function payChecks(){ const p = P(), out = [], plan = num(p.salary.amount); if (!plan || p.salary.has === false) return out; const cur = curKey(), near = k => k >= addM(cur, -1) && k <= addM(cur, 1), ops = allOps();
+  const sal = ops.filter(o => o.kind === 'in' && o.cat === 'salaire' && near(opMonth(o).k)).sort((a, b) => a.d < b.d ? -1 : 1);
+  for (const o of ops){ if (o.kind !== 'in' || o.nopay || !['autre_in', 'prime', 'neutre', 'rembours', 'cadeau', 'regul'].includes(o.cat) || o.rec || o.amt < plan * 0.7 || o.amt > plan * 1.6) continue; const k = payFor(o.d), m = C.byKey[k]; if (!m || !near(k) || m.first || m.salReal || !m.salPlan) continue; out.push({t: 'cat', o, k, plan: m.salPlan}); }
+  for (let i = 1; i < sal.length; i++){ const a = sal[i - 1], b = sal[i]; if (!b.two && opMonth(a).k === opMonth(b).k && Math.abs(a.amt - b.amt) <= a.amt * 0.02 && dayDiff(b.d, a.d) <= 7) out.push({t: 'two', o: b, k: opMonth(b).k}); }
+  for (const o of sal) if (!o.pm && +o.d.slice(8) >= 15 && opMonth(o).k === keyOf(o.d)) out.push({t: 'mois', o, k: addM(keyOf(o.d), 1)});
+  return out; }
+function payCards(){ return payChecks().slice(0, 1).map(x => { const mo = k => esc(MOIS[+k.slice(5) - 1]), id = esc(x.o.id), [h, s, b] = x.t === 'cat' ? [`${E(x.o.amt)} reçus le ${fdE(x.o.d)} : c'est ta paie ?`, `Tu l'as noté « ${esc(catName(x.o))} ». Si c'est ta paie, elle doit remplacer l'estimation de ${E(x.plan)}, pas s'y ajouter.`, [['pay', 'Oui, c\'est ma paie'], ['nopay', 'Non']]]
+    : x.t === 'two' ? ['Ta paie est notée deux fois ?', `Deux paies de ${E(x.o.amt)} pour ${mo(x.k)}.`, [['del', 'Oui, supprimer le double'], ['two', 'Non, j\'en ai bien reçu deux']]]
+    : [`Ta paie du ${fdE(x.o.d)} sert à vivre en…`, 'Je la range dans le bon mois, et les prochaines aussi.', [['next', mo(x.k).replace(/^./, c => c.toUpperCase())], ['same', mo(addM(x.k, -1)).replace(/^./, c => c.toUpperCase())]]];
+  return `<div class="act k k-save paychk">${chip('wallet')}<div class="ab"><strong>${h}</strong><div class="small muted">${s}</div></div><div class="row">${b.map(([v, l], i) => `<button class="btn${i ? ' ghost' : ''}" data-act="paychk" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div></div>`; }); }
+/* une seule phrase sur la paie d'un mois : reçue, ou encore une estimation */
+function payLine(m){ const L = m.ops.filter(o => o.kind === 'in' && o.cat === 'salaire'), cur = curKey(), x = [];
+  if (P().salary.has !== false) x.push(m.first ? 'Ta paie de ce mois était déjà dans ton solde de départ : elle n\'est pas ajoutée une seconde fois.'
+    : L.length ? `${em('✅ ')}Ta vraie paie : <b>${E(m.salReal)}</b>, reçue le ${L.map(o => fdE(o.d)).join(' et le ')}.`
+    : m.salPlan ? `${em('🕓 ')}Paie estimée : <b>${E(m.salPlan)}</b>. ${m.k <= addM(cur, 1) ? 'La vraie n\'est pas encore notée pour ce mois. Elle remplacera ce chiffre.' : 'Ta vraie paie remplacera ce chiffre.'}` : '');
+  if (m.other >= 0.5) x.push(`Autres rentrées : <b>${E(m.other)}</b>.`); if (m.incP) x.push(`Encore attendu : <b>${E(m.incP)}</b>.`);
+  return x.filter(Boolean).join('<br>'); }
+function nextPay(t){ const p = P(); let c = num(p.salary.cut);
   if (!num(p.salary.amount) || p.salary.has === false){ return {d: period().to, lab: 'la fin du mois'}; }
-  if (c){ const k = keyOf(t), d0 = k + '-' + pad(Math.min(c, daysIn(k))); const d = d0 > t ? d0 : addM(k, 1) + '-' + pad(Math.min(c, daysIn(addM(k, 1)))); return {d, lab: 'ta paie (vers le ' + fdS(d).replace(/\.$/, '') + ')'}; }
+  if (c){ const lp = allOps().filter(o => o.kind === 'in' && o.cat === 'salaire' && o.d <= t && dayDiff(t, o.d) <= 62 && +o.d.slice(8) >= 15).sort((a, b) => a.d < b.d ? 1 : -1)[0]; if (lp) c = +lp.d.slice(8);   /* le vrai jour de ta dernière paie */
+    const k = keyOf(t), d0 = k + '-' + pad(Math.min(c, daysIn(k))); const d = d0 > t ? d0 : addM(k, 1) + '-' + pad(Math.min(c, daysIn(addM(k, 1)))); return {d, lab: 'ta paie (vers le ' + fdS(d).replace(/\.$/, '') + ')'}; }
   const d = addM(keyOf(t), 1) + '-01'; return {d, lab: 'ta paie (début ' + deM(addM(keyOf(t), 1)).replace(/^d(e |')/, '') + ')'}; }
 function dueBeforePay(t){
   const p = P(), np = nextPay(t), items = [];
@@ -1194,7 +1221,7 @@ function endCard(e){
 }
 function actionsHtml(TB, ess){
   const p = P(), j = J(), out = [], t = todayISO();
-  { out.push(...retCards()); const c = advAsk(); if (c) out.push(c); const m = ess && !heroMore ? moneyAlert(TB) : ''; if (m) out.push(m); }
+  { out.push(...retCards(), ...payCards()); const c = advAsk(); if (c) out.push(c); const m = ess && !heroMore ? moneyAlert(TB) : ''; if (m) out.push(m); const cr = careCard(weekGuide(j.on ? weeks() : null, TB)); if (cr) out.push(cr); }
   const bd0 = j.on && bilanDue();
   if (bd0){ const ev = addM(keyOf(t), -1); out.push(`<div class="act k k-path">${chip('clip')}<div class="ab"><strong>Ton bilan de ${esc(MOIS[+ev.slice(5) - 1])} est prêt</strong><div class="small muted">5 minutes : tu recopies tes soldes, et on regarde ensemble ce qui a marché, ce qui a coûté, et la prochaine marche.</div></div><button class="btn" data-act="bilan">Faire mon bilan</button></div>`); }
   { const rc = redoCard(j.on ? weeks() : null); if (rc) out.push(rc); else if (j.on){ const cc = checkCard(weeks()); if (cc) out.push(cc); } out.push(...incomeCards()); }
@@ -1514,12 +1541,19 @@ function weekAim(G){
 /* une idée par semaine, petite et tenable. Jamais « arrête de sortir » : on cherche d'abord ce qui ne prive pas (abonnements, dérive, petits achats),
    et pour un plaisir on propose une fois de moins, pas zéro. Calculée sur les 4 semaines déjà finies : elle ne change pas en cours de semaine. */
 const VITAL = /course|aliment|transport|essence|carbur|sante|pharma|medec|mutuelle|enfant|ecole|cantine|creche/, ABO = /abonn|netflix|spotify|deezer|prime|disney|canal|streaming|cloud|salle de sport|fitness|mobile|telephon|forfait|internet|\bbox\b|assurance/;
+/* ce que l'appli ne peut pas deviner, elle le demande une fois : ce à quoi tu tiens, et ce que tu pourrais réduire */
+const careCats = () => { const used = new Set(allOps().filter(o => isLife(o)).map(o => o.cat)); return P().cats.filter(c => LIFE(c) && used.has(c.id) && c.id !== lifeCat0() && !VITAL.test(deacc(c.name + ' ' + c.id))); };
+function openCare(){ const L = careCats(); openSheet(`<div class="spread"><h2>Ce qui compte pour toi</h2><button class="icon" data-act="careok" aria-label="Fermer">×</button></div>
+    <p>Je ne te conseillerai jamais de réduire ce à quoi tu tiens.</p>${L.map(c => `<div class="f"><span style="font-weight:500">${esc(c.name)}</span><div class="seg" style="margin-top:.5rem">${[['love', 'J\'y tiens'], ['', 'Ça dépend'], ['easy', 'Je peux réduire']].map(([v, l]) => `<button data-act="caret" data-c="${esc(c.id)}" data-v="${v}" aria-pressed="${(c.care || '') === v}">${l}</button>`).join('')}</div></div>`).join('') || '<p class="small muted">Note quelques dépenses de loisir ou de sortie : elles apparaîtront ici.</p>'}
+    <button class="btn wide" data-act="careok" style="margin-top:1.25rem">C'est bon</button>`); }
+function careCard(G){ return P().care || !careCats().length || !G || G.joker || !weekAim(G) ? '' : `<div class="act k k-tip">${chip('heart')}<div class="ab"><strong>Qu'est-ce qui compte pour toi ?</strong><div class="small muted">Dix secondes. Je ne te dirai jamais de réduire ce à quoi tu tiens.</div></div><button class="btn ghost" data-act="care">Répondre</button></div>`; }
 function weekTips(){
   const p = P(), ms = monday(todayISO()), a = addD(ms, -28), a2 = addD(ms, -56), no = p.tipNo || {}, L = [], cat = {}, ops = allOps().filter(o => isLife(o) && !o.sp && !o.xof && !o.cdc && o.d >= a2 && o.d < ms);
   const old = allOps().some(o => o.kind === 'out' && o.d <= addD(a2, 7)); let sn = 0, ss = 0;
-  for (const o of ops){ const c = p.cats.find(x => x.id === o.cat); if (!c || VITAL.test(deacc(c.name + ' ' + c.id))) continue; const x = cat[c.id] = cat[c.id] || {id: c.id, n: c.name, s: 0, k: 0, s2: 0}; if (o.d >= a){ x.s += o.amt; x.k++; if (o.amt <= 15){ sn++; ss += o.amt; } } else x.s2 += o.amt; }
+  for (const o of ops){ const c = p.cats.find(x => x.id === o.cat); if (!c || c.care === 'love' || VITAL.test(deacc(c.name + ' ' + c.id))) continue; const x = cat[c.id] = cat[c.id] || {id: c.id, easy: c.care === 'easy', n: c.name, s: 0, k: 0, s2: 0}; if (o.d >= a){ x.s += o.amt; x.k++; if (o.amt <= 15){ sn++; ss += o.amt; } } else x.s2 += o.amt; }
   const by = Object.values(cat).sort((x, y) => y.s - x.s), q = n => `« ${esc(n)} »`;
   if (old) for (const x of by) if (!/cadeau|noel/.test(deacc(x.n + ' ' + x.id)) && x.s2 >= 20 && x.s >= x.s2 * 1.3 && x.s - x.s2 >= 25) L.push({k: 'up:' + x.id, top: true, h: `${q(x.n)} a augmenté : ${E(x.s)} en 4 semaines, contre ${E(x.s2)} avant. Revenir à ton rythme d'avant suffit.`});
+  for (const x of by) if (x.easy && x.k >= 2 && x.s >= 20) L.push({k: 'ea:' + x.id, top: true, h: `${q(x.n)} : ${E(x.s)} en 4 semaines. Tu m'as dit pouvoir réduire : une fois de moins, c'est environ ${E(x.s / x.k)}.`});
   const ab = (p.fixed || []).filter(f => !isPlan(f) && ABO.test(deacc(f.name))).reduce((s, f) => s + fixedAmt(f, curKey()), 0);
   if (ab >= 20) L.push({k: 'abo', h: `Sans te priver : tes abonnements et contrats font ${E(ab)} par mois. En renégocier un seul, c'est gagné chaque mois.`});
   if (sn >= 8 && ss >= 40) L.push({k: 'petit', h: `${sn} petits achats de moins de 15 € font ${E(ss)} en 4 semaines. Un ou deux de moins par semaine, et ça se voit.`});
@@ -1691,10 +1725,11 @@ function openDiff(){
 }
 
 /* ---------- le jour de paie : ranger avant de dépenser ---------- */
-function openPayPlan(){
+function openPayPlan(pk){
   const t = todayISO(), TB = trueBal(), U = dueBeforePay(t), dd = Math.max(1, dayDiff(U.np.d, t)), life = lifeMonth() / 30.4 * dd, sal = num(P().salary.amount), have = TB.known ? TB.real : sal, rest = have - U.sum - life, sv = SV()[0], put = rest > 0 ? Math.floor(rest / 2 / 10) * 10 : 0, tot = Math.max(1, Math.max(have, U.sum + life));
   const row = (l, v, c, x) => `<div class="ppr"><div class="spread"><span>${l}</span><b class="amt">${E(v)}</b></div><div class="track"><i style="width:${Math.max(0, Math.min(100, v / tot * 100))}%;background:var(--${c})"></i></div><small class="muted">${x}</small></div>`;
   openSheet(`<div class="spread"><h2>${em('💶 ')}Ta paie, rangée</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
+    ${pk ? `<p>${em('✅ ')}Notée pour <b>${esc(MOIS[+pk.slice(5) - 1])}</b>. Elle remplace l'estimation.</p>` : ''}
     <p>Les jours qui suivent la paie sont ceux où l'on dépense le plus facilement. Alors on range d'abord.</p>
     <div class="stat k k-week"><div class="small">${TB.known ? 'Tu as vraiment' : 'Ta paie prévue'}</div><div class="v">${E(have)}</div></div>
     ${row('Ce qui va partir tout seul', U.sum, 'sky', U.items.length ? U.items.slice(0, 3).map(x => esc(x.n)).join(', ') + (U.items.length > 3 ? '…' : '') : 'Rien de prévu d\'ici là.')}
@@ -2283,7 +2318,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.29d', SCHEMA = 9;
+const APPVER = '2026.12.29e', SCHEMA = 9;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2315,6 +2350,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '29 décembre 2026 (5)', s: 'Ta paie, enfin claire : reçue ou estimée, et pour quel mois.', x: ['Mes opérations dit simplement : ce qui rentre, ce qui sort, ce qu\'il restera. Et si ta paie est la vraie ou encore une estimation.', 'En notant ta paie, tu vois et tu choisis le mois qu\'elle fait vivre.', 'Une paie notée deux fois, ou rangée dans « Autre rentrée », est repérée : l\'appli te pose la question.', 'Dis une fois ce qui compte pour toi : mes conseils n\'y toucheront jamais.']},
   {d: '29 décembre 2026 (4)', s: 'Des conseils plus raisonnables : garder ce que tu aimes, et chercher d\'abord ce qui ne prive pas.', x: ['Une idée par semaine : un poste qui a augmenté, tes abonnements, tes petits achats, ou un plaisir une fois de moins. Jamais « arrête tout ».', 'Une idée ne te va pas ? Touche « Autre idée » : elle disparaît pendant 3 mois.', 'L\'effort conseillé est plus doux : 20 % de ta semaine au maximum.']},
   {d: '29 décembre 2026 (3)', s: 'Quand ton budget est serré, un conseil court : combien viser, et le geste le plus simple.', x: ['Sous ton chiffre de la semaine : « Vise plutôt 90 € : 20 € resteront sur ton compte ». Si tout va bien, rien ne s\'ajoute.']},
   {d: '29 décembre 2026 (2)', s: 'Un accueil beaucoup plus simple : un seul chiffre, ce que tu peux dépenser jusqu\'à dimanche.', x: ['Un chiffre, une phrase (Tout va bien, Ralentis, Stop), un gros bouton, et une seule chose à faire à la fois. Le reste est dans « Voir le détail ».', 'Rentrées d\'argent : crée tes propres types avec « + Nouvelle », comme pour les dépenses.', 'Supprimer une catégorie ne change plus tes anciens calculs : elle est rangée, et tu peux la rétablir.', 'Deux appareils modifiés en même temps : tes catégories et tes charges sont réunies, rien n\'est perdu.']},
@@ -2359,7 +2395,7 @@ const why = (e, x) => `<p class="why">${e ? `<span class="we" aria-hidden="true"
 function opFlags(op, d){
   if (op.kind === 'out'){ if (d.nw && !isSave(op.cat) && !isAdv(op.cat)) op.nw = true; if (d.imm && op.acc !== 'cash' && rawCut(accOf(op.acc), op.d)) op.imm = true;
     if (d.sp && d.cv){ op.sp = d.sp; op.cv = d.cv; op.src = 'catch'; if (d.imm) op.imm = true; } }
-  if (d.src && !op.src) op.src = d.src; if (op.kind === 'in' && d.icat && incOf({kind: 'in', cat: op.cat, icat: d.icat})) op.icat = d.icat; if (op.kind === 'in' && d.rec && (op.cat === 'regul')){ op.rec = d.rec; op.rm = d.rm; }
+  if (d.src && !op.src) op.src = d.src; if (op.kind === 'in' && op.cat === 'salaire' && op.d){ const L = payOpts(op.d); if (L) op.pm = L.includes(d.pm) ? d.pm : payFor(op.d); } if (op.kind === 'in' && d.icat && incOf({kind: 'in', cat: op.cat, icat: d.icat})) op.icat = d.icat; if (op.kind === 'in' && d.rec && (op.cat === 'regul')){ op.rec = d.rec; op.rm = d.rm; }
   return op; }
 /* simulation : on calcule « avant » et « après » sans rien enregistrer */
 function draftOp(d){
@@ -3379,7 +3415,7 @@ function opsView(){
   const all = [...m.ops, ...(m.moves || [])].sort((a, b) => (b.d + b.id).localeCompare(a.d + a.id)), outs = all.filter(o => o.kind === 'out'), ins = all.filter(o => o.kind === 'in');
   const ops = opsF === 'out' ? outs : opsF === 'in' ? ins : all, sum = L => L.reduce((s, o) => s + o.amt, 0);
   const groups = {}; for (const op of ops) (groups[op.d] = groups[op.d] || []).push(op);
-  const empty = opsF === 'in' ? `Aucune rentrée notée en ${esc(MOIS[+k.slice(5) - 1])}.${m.salReal || m.first ? '' : ' Ta paie prévue (' + E(m.salPlan) + ') est déjà comptée dans les calculs : note la vraie quand elle arrive (+ → Rentrée → Salaire).'}`
+  const empty = opsF === 'in' ? `Aucune rentrée notée en ${esc(MOIS[+k.slice(5) - 1])}.${m.salReal || m.first ? '' : ' En attendant ta vraie paie, je compte ' + E(m.salPlan) + ' (ton salaire habituel).'}`
     : opsF === 'out' ? 'Aucune dépense notée ce mois-ci.' : 'Aucune opération ce mois-ci. Touche + pour noter une dépense ou une rentrée.';
   const fseg = `<div class="seg opsf" role="group" aria-label="Afficher">${[['all', 'Tout', sOr(all.length, 'opération')], ['out', 'Dépenses', '−' + E(sum(outs))], ['in', 'Rentrées', '+' + E(sum(ins))]].map(([v, l, t]) => `<button data-act="opsf" data-v="${v}" aria-pressed="${opsF === v}"><span>${l}</span><small>${t}</small></button>`).join('')}</div>`;
   const bars = m.cats.filter(x => x.b || x.r).map(x => {
@@ -3393,9 +3429,11 @@ function opsView(){
       <span class="row" style="gap:.375rem;align-items:center"><button class="btn ghost" data-act="paste">${em('📋 ')}Coller depuis ma banque</button><button class="btn ghost" data-act="import">Importer un relevé de banque</button></span></div>
     ${why(em('🧾'), 'Ici, tout ce que tu as dépensé ou reçu dans ce mois budgétaire, et où en est chaque poste. Note au fil de l\'eau avec +, ou importe ton relevé : les doublons sont écartés.')}
     <div class="card opsum" style="margin:1.125rem 0">
-      <div class="spread"><span>Rentrées du mois</span><b class="amt in">+${E(m.income)}</b></div><div class="tiny muted">${m.first ? 'paie déjà comptée dans ton solde de départ' : (m.salReal ? 'paie notée' : 'dont paie prévue : ' + E(m.salPlan))}${m.incP ? ' · autres rentrées prévues : ' + E(m.incP) : ''}</div>
-      <div class="spread" style="margin-top:.625rem"><span>Sorties ${m.past ? 'du mois' : 'prévues'}</span><b class="amt">−${E(m.out)}</b></div><div class="tiny muted">charges fixes ${E(m.fixed)} · quotidien, épargne et frais avancés ${E(m.out - m.fixed)}</div>
-      <div class="stat s${m.st.c}" style="margin-top:.75rem;padding:.75rem .875rem"><div class="spread"><strong>Fin du mois</strong><span class="v" style="font-size:1.5rem">${E(m.end)}</span></div><div class="tiny">${monthHole(m) ? sOr(monthHole(m), 'jour') + ' sans aucune note : ce résultat est sûrement trop beau. <button class="link tiny" data-act="redo">Compléter</button>' : esc(m.st.t)}${m.past ? '' : ' · estimation, une fois tout payé'}</div></div></div>
+      <p class="small muted" style="margin:0 0 .75rem">Budget de ${esc(MOIS[+k.slice(5) - 1])} : achats du ${fdE(perStart(k))} au ${fdE(perEnd(k))}.</p>
+      <div class="spread"><strong>Ce qui rentre</strong><b class="amt in">+${E(m.income)}</b></div><div class="small muted">${payLine(m)}</div>
+      ${!m.first && !m.salReal && m.salPlan && P().salary.has !== false && (k === curKey() || m.past) ? '<button class="btn ghost" data-act="payadd" style="margin-top:.5rem">Noter ma vraie paie</button>' : ''}
+      <div class="spread" style="margin-top:.875rem"><strong>Ce qui sort</strong><b class="amt">−${E(m.out)}</b></div><div class="small muted">Prélèvements : ${E(m.fixed)}. ${m.past ? 'Vie courante et épargne' : 'Vie courante et épargne, prévues'} : ${E(m.out - m.fixed)}.</div>
+      <div class="stat s${m.st.c}" style="margin-top:.75rem;padding:.75rem .875rem"><div class="spread"><strong>${m.past ? 'Ce qu\'il est resté' : 'Ce qu\'il restera'}</strong><span class="v" style="font-size:1.5rem">${E(m.end)}</span></div><div class="tiny">${monthHole(m) ? sOr(monthHole(m), 'jour') + ' sans aucune note : ce résultat est sûrement trop beau. <button class="link tiny" data-act="redo">Compléter</button>' : esc(m.st.t)}${m.past ? '' : ' · une fois tout payé'}</div></div></div>
     ${mvPairsCard()}
     <div class="grid2"><section><h2>Opérations notées</h2>${fseg}
       ${ops.length ? Object.keys(groups).map(d => `<h3 class="small muted" style="margin:1rem 0 0">${+d.slice(8)} ${MOIS[+d.slice(5,7)-1]}</h3><ul class="list">${groups[d].map(opItem).join('')}</ul>`).join('')
@@ -3478,12 +3516,12 @@ function settingsView(){
     ${accRows(p)}<button class="btn ghost" data-act="addacc">+ Ajouter un compte</button>
     ${p.accounts.length > 1 ? `<label class="f"><span>Mon compte principal</span><select data-f="mainAcc">${p.accounts.map(a => `<option value="${esc(a.id)}" ${mainAcc() === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select><small>Celui où arrive ta paie et d'où partent tes crédits et prélèvements. Une charge qui part d'un autre compte se règle dans la charge elle-même.</small></label>` : ''}
     <label class="f"><span>Quand je ne précise pas, je paie avec</span><select data-f="defAcc">${p.accounts.map(a => `<option value="${esc(a.id)}" ${p.defAcc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`)}
-  ${sec('salary', 'Mon salaire et mes rentrées', `<label class="f"><span>Salaire net habituel (par mois)</span><input type="text" inputmode="decimal" data-f="salary.amount" data-num value="${esc(p.salary.amount || '')}" placeholder="ex. 2 400"><small>Un mois différent (prime, 13e mois) ? Onglet « Mes mois », touche le mois.</small></label>
+  ${sec('salary', 'Mon salaire et mes rentrées', `<label class="f"><span>Salaire net habituel (par mois)</span><input type="text" inputmode="decimal" data-f="salary.amount" data-num value="${esc(p.salary.amount || '')}" placeholder="ex. 2 400"><small>C'est une estimation, pour prévoir les mois à venir. Dès que tu notes ta vraie paie, elle la remplace : les deux ne s'additionnent jamais. Un mois différent (prime, 13e mois) ? Onglet « Mes mois », touche le mois.</small></label>
     <label class="f"><span>Ma paie finance le mois suivant si je la reçois à partir du</span><select data-f="salary.cut" data-num><option value="">Jamais : elle compte le mois où elle arrive</option>${[15,18,20,22,23,25,26,27,28].map(d => `<option value="${d}" ${num(p.salary.cut) === d ? 'selected' : ''}>${d} du mois</option>`).join('')}</select><small>Ex. paie reçue le 23 novembre → elle sert pour décembre.</small></label>
-    <p class="small muted">Chaque mois, note ta vraie paie avec <strong>+</strong> → Rentrée → Salaire : elle remplace l'estimation.</p>${incsSec(p)}${incCatsSec()}`)}
+    <div class="hint"><b>${esc(MOIS[+curKey().slice(5) - 1].replace(/^./, c => c.toUpperCase()))}</b> : ${C && C.byKey[curKey()] ? payLine(C.byKey[curKey()]) : ''}</div>${incsSec(p)}${incCatsSec()}`)}
   ${sec('budgets', 'Mes budgets du quotidien', `<p class="small muted">Combien tu prévois par mois pour chaque poste. Une estimation suffit.</p>${budCeilHtml(p)}
     ${p.cats.filter(c => !c.off).map(c => `<div class="setrow"><input type="text" data-f="cats.@${esc(c.id)}.name" value="${esc(c.name)}" maxlength="40" aria-label="Nom">${c.adv ? '<span class="small muted" style="padding-left:.25rem">' + em('💼 ') + 'avancé, remboursé</span>' : `<input type="text" inputmode="decimal" data-f="cats.@${esc(c.id)}.b" data-num value="${esc(c.b || '')}" placeholder="0 €" aria-label="Budget de ${esc(c.name)}">`}<button class="icon" data-act="delcat" data-id="${esc(c.id)}" aria-label="Supprimer ${esc(c.name)}">×</button></div>`).join('')}
-    <button class="btn ghost" data-act="addcat">+ Ajouter une catégorie</button>${p.cats.some(c => c.off) ? `<details class="back" style="margin-top:.625rem"><summary>Catégories rangées (${p.cats.filter(c => c.off).length})</summary><div class="chips">${p.cats.filter(c => c.off).map(c => `<button data-act="catback" data-id="${esc(c.id)}">Rétablir ${esc(c.name)}</button>`).join('')}</div></details>` : ''}
+    <button class="btn ghost" data-act="addcat">+ Ajouter une catégorie</button> <button class="btn ghost" data-act="care">Ce qui compte pour moi</button>${p.cats.some(c => c.off) ? `<details class="back" style="margin-top:.625rem"><summary>Catégories rangées (${p.cats.filter(c => c.off).length})</summary><div class="chips">${p.cats.filter(c => c.off).map(c => `<button data-act="catback" data-id="${esc(c.id)}">Rétablir ${esc(c.name)}</button>`).join('')}</div></details>` : ''}
     <div class="f" style="margin-top:.875rem"><span style="font-weight:500">${em('💼 ')}Argent avancé, qui t'est remboursé</span><small style="display:block;margin:.25rem 0 .5rem">Frais pro, avance à un proche… Touche la catégorie concernée : ces dépenses restent retirées de ton compte, mais ne comptent plus dans ta semaine ni dans tes budgets.</small>
       <div class="chips">${p.cats.filter(c => !c.save && !c.off).map(c => `<button data-act="catadv" data-c="${esc(c.id)}" aria-pressed="${!!c.adv}">${c.adv ? '✓ ' : ''}${esc(c.name)}</button>`).join('')}</div></div>
     ${p.cats.some(c => c.adv) ? `<div class="f" style="margin-top:.875rem"><span style="font-weight:500">${em('🍽️ ')}Plafonds de remboursement</span><small style="display:block;margin:.25rem 0 .5rem">La politique de ton employeur : au-delà du plafond, la différence reste à ta charge. Change-les ici si la règle évolue : ça s'applique aux frais notés ensuite, pas aux anciens.</small>
@@ -3679,12 +3717,12 @@ function habits(kind){
     const x = g[key] = g[key] || {op, n: 0}; x.n++; if (op.d > x.op.d) x.op = op; }
   return Object.values(g).sort((a, b) => b.n - a.n || b.op.d.localeCompare(a.op.d)).slice(0, 8).map(x => x.op);
 }
-function whenHtml(d){ if (!d.d) return ''; const om = opMonth(d);
+function whenHtml(d){ if (!d.d || (d.kind === 'in' && d.cat === 'salaire' && payOpts(d.d))) return ''; const om = opMonth(d);
   return `<p class="hint">Comptera dans le budget de <strong>${esc(mLong(om.k))}</strong>${om.why && om.k !== keyOf(d.d) ? ' · ' + esc(om.why) : ''}.</p>`; }
 /* la date se met à jour sans redessiner la fenêtre : on peut taper « 23 » d'un trait */
 function updWhen(){ if (!draft || draft.kind === 'plan') return;
   if (draft.kind === 'move'){ const im = $('#impact'); if (im) im.innerHTML = moveImpact(draft); const mi = $('#mvinc'); if (mi) mi.innerHTML = mvIncHtml(draft); document.querySelectorAll('[data-act=day]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === draft.d))); return; }
-  const w = $('#when'); if (w) w.innerHTML = whenHtml(draft); const im = $('#impact'); if (im) im.innerHTML = impactHtml(draft);
+  const pf = $('#payfor'); if (pf) pf.innerHTML = payForHtml(draft); const w = $('#when'); if (w) w.innerHTML = whenHtml(draft); const im = $('#impact'); if (im) im.innerHTML = impactHtml(draft);
   document.querySelectorAll('[data-act=day]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === draft.d))); }
 /* ---------- virement entre mes comptes : une seule saisie, ni dépense ni rentrée ---------- */
 const MACCS = () => P().accounts.filter(a => a && a.id);
@@ -3804,7 +3842,7 @@ function drawAdd(){
       ${rawCut(accOf(d.acc), d.d || todayISO()) ? `<label class="chk"><input type="checkbox" id="oimm" ${d.imm ? 'checked' : ''}><span><b>Débitée tout de suite</b><small>Payée par virement, chèque ou prélèvement : elle ne passe pas dans le débit différé de ta carte.</small></span></label>` : ''}</details>` : ''}
     <label class="f"><span>Note (facultatif)</span><input id="note" type="text" value="${esc(d.note || '')}" placeholder="${d.kind === 'in' ? 'ex. Paie de décembre' : 'ex. Carrefour'}"></label>
     ${d.kind === 'in' ? `<div id="ptime">${addExtra(d)}</div>` : ''}
-    <div id="when">${whenHtml(d)}</div>
+    <div id="payfor">${payForHtml(d)}</div><div id="when">${whenHtml(d)}</div>
     <div id="impact">${impactHtml(d)}</div>
     <div class="row" style="margin-top:1rem"><button class="btn wide" data-act="save">Enregistrer</button>${d.isNew ? '' : '<button class="btn ghost" data-act="again">Refaire aujourd\'hui</button><button class="btn danger" data-act="del">Supprimer</button>'}</div>`);
 }
@@ -3843,7 +3881,9 @@ function saveDraft(){
   const isNewOp = draft.isNew, ate = isNewOp ? eatCatch(op) : 0;
   putOp(op); if (xop) putOp(xop); closeSheet(); render(); if (ate >= 0.5){ toast(em('✅ ') + E2(fullAmt(op)) + ' noté, et retiré de tes « dépenses retrouvées » : rien ne compte deux fois.'); return; }
   const W2 = J().on ? weeks() : null, w2 = W2 && W2.cur, inW = w2 && isLife(op) && op.d >= w2.ms && op.d <= w2.me, lft = inW ? w2.eff - w2.spend : null;
-  if (op.kind === 'in' && op.cat === 'salaire' && isNewOp && dayDiff(todayISO(), op.d) <= 4){ openPayPlan(); return; }
+  if (op.kind === 'in' && op.cat === 'salaire'){ const c0 = P().salary.cut; paySync(op); if (P().salary.cut !== c0) saveProf(); render(); const k = opMonth(op).k, m = C.byKey[k];
+    if (isNewOp && dayDiff(todayISO(), op.d) <= 4){ openPayPlan(k); return; }
+    toast(em('✅ ') + 'Paie de ' + E2(op.amt) + ' notée pour ' + MOIS[+k.slice(5) - 1] + '.' + (m && !m.first && m.salPlan ? ' Elle remplace l\'estimation.' : '')); return; }
   if (allOps().length === 1 && op.kind === 'out'){ toast(em('🎉 ') + 'Première dépense notée ! C\'est le seul geste à faire au quotidien.'); return; }
   toast((op.cdc ? em('💘 ') : em('✅ ')) + (op.cdc ? 'Coup de cœur' : op.kind === 'in' ? 'Rentrée' : 'Dépense') + ' de ' + E2(op.amt) + ' noté' + (op.cdc ? '' : 'e') + '.' + (op.cdc && fw ? ' Profites-en !' : '') + (inW ? (lft >= 0 ? ' Il te reste ' + E(lft) + ' cette semaine' + em(' 👍') : ' Semaine dépassée de ' + E(-lft) + ' : on étale' + em(' 🫶')) : ''));
 }
@@ -3855,8 +3895,9 @@ function openMonth(k){
     <div class="stat s${m.st.c}"><div class="small">Il restera à la fin du mois</div><div class="v">${E(m.end)}</div><div class="small">${esc(m.st.t)}</div></div>
     <table class="t2" style="margin:.875rem 0"><tr><td>Argent au début du mois</td><td class="r">${E(m.start)}</td></tr><tr><td>+ Rentrées</td><td class="r">${E(m.income)}</td></tr>
       <tr><td>− Charges fixes</td><td class="r">${E(m.fixed)}</td></tr><tr><td>− Vie courante et épargne</td><td class="r">${E(m.out - m.fixed)}</td></tr><tr><td><strong>= Fin du mois</strong></td><td class="r"><strong>${E(m.end)}</strong></td></tr>${SV().length ? `<tr><td class="muted">dont versé sur l'épargne</td><td class="r muted">${E(SV().reduce((a, x) => a + Math.max(0, svIn(x, k)), 0))}</td></tr><tr><td class="muted">Mon épargne en fin de mois</td><td class="r muted">${E(svTotalEnd(k) || 0)}</td></tr>` : ''}</table>
+    <p class="small muted">${payLine(m)}</p>
     <h3>Ce mois-ci est différent ?</h3>
-    <label class="f"><span>Salaire prévu ce mois-là</span><input type="text" inputmode="decimal" data-adj="sal" data-k="${k}" value="${esc(a.sal ?? '')}" placeholder="${esc(E(p.salary.amount))} (habituel)"><small>Prime, 13e mois : tape le total prévu. Laisse vide pour le montant habituel.</small></label>
+    ${m.salReal || m.first ? '' : `<label class="f"><span>Paie estimée ce mois-là</span><input type="text" inputmode="decimal" data-adj="sal" data-k="${k}" value="${esc(a.sal ?? '')}" placeholder="${esc(E(p.salary.amount))} (habituel)"><small>Prime, 13e mois : tape le total prévu. Laisse vide pour le montant habituel.</small></label>`}
     ${(() => { const fx = p.fixed.filter(f => !isPlan(f) && f.sched && (fixBase(f, k) || (f.ovr && f.ovr[k] != null)));
       return fx.length ? `<p class="small" style="margin:.875rem 0 .25rem;font-weight:500">Charges fixes de ce mois (un prélèvement différent juste ce mois-là)</p>
       ${fx.map(f => `<div class="setrow"><span class="small">${esc(f.name)}</span><input type="text" inputmode="decimal" data-ovr="1" data-id="${esc(f.id)}" data-k="${k}" value="${esc(f.ovr && f.ovr[k] != null ? String(f.ovr[k]).replace('.', ',') : '')}" placeholder="${esc(E2(fixBase(f, k)))}" aria-label="${esc(f.name)} en ${esc(mLong(k))}"><span></span></div>`).join('')}
@@ -4080,7 +4121,7 @@ document.addEventListener('click', e => {
   if (a === 'edit'){ const op = allOps().find(o => o.id === b.dataset.id); if (op) openAdd(op); return; }
   if (a === 'kind' && b.dataset.v === 'plan'){ readDraft(); Object.assign(draft, {kind: 'plan', name: draft.name || draft.note || '', n: draft.n || 4, pStart: draft.pStart || keyOf(todayISO()), day: draft.day || '', wish: !!draft.wish}); drawAdd(); return; }
   if (a === 'quick'){ readDraft(); const o = draft.hab[+b.dataset.i]; if (o){ Object.assign(draft, {amt: o.amt, cat: o.cat, acc: o.acc, note: o.note || '', from: o.id}); if (o.icat) draft.icat = o.icat; else delete draft.icat; drawAdd(); } return; }
-  if (a === 'again'){ const src = allOps().find(o => o.id === draft.id); if (!src) return; const op = Object.assign({}, src, {id: uid(), d: todayISO()}); for (const q of ['sp', 'cv', 'src', 'rec', 'rm', 'pays', 'aft']) delete op[q]; if (op.kind === 'move' && J().bank && op.d === J().bank.d) op.aft = new Date().toISOString(); putOp(op); closeSheet(); render();
+  if (a === 'again'){ const src = allOps().find(o => o.id === draft.id); if (!src) return; const op = Object.assign({}, src, {id: uid(), d: todayISO()}); for (const q of ['sp', 'cv', 'src', 'rec', 'rm', 'pays', 'aft', 'pm', 'two', 'nopay']) delete op[q]; if (op.kind === 'in' && op.cat === 'salaire' && payOpts(op.d)) op.pm = payFor(op.d); if (op.kind === 'move' && J().bank && op.d === J().bank.d) op.aft = new Date().toISOString(); putOp(op); closeSheet(); render();
     toast('Refait aujourd\'hui : ' + (op.note || catName(op)) + ', ' + E2(op.amt) + '.', () => { removeOp(op.id); render(); }); return; }
   if (a === 'pn'){ readDraft(); draft.n = +b.dataset.v; const pc = $('#pn'); if (pc) pc.value = ''; drawPlan(); return; }
   if (a === 'pwish'){ readDraft(); draft.wish = !!b.dataset.v; if (draft.wish && draft.pStart < curKey()) draft.pStart = curKey(); drawPlan(); return; }
@@ -4115,7 +4156,7 @@ document.addEventListener('click', e => {
   if (a === 'gapend'){ gapEnd(); return; }
   if (/^gap(no|in|pay|out|mv)$/.test(a)){ const x = gp && gp.L[+b.dataset.i]; if (!x) return; const t = todayISO();
     if (a === 'gapno') gp.no.add(x.key); else if (a === 'gapout') gapCatch(x.id, -x.x); else if (a === 'gapmv'){ const v = Math.abs(num(($('#gpmv') || {}).value)) || x.amt; putOp({id: uid(), d: t, amt: Math.round(v * 100) / 100, kind: 'move', cat: 'move', acc: x.f, to: x.to, note: ''}); }
-    else putOp({id: uid(), d: t, amt: x.x, kind: 'in', cat: a === 'gappay' ? 'salaire' : 'autre_in', acc: x.id, note: a === 'gappay' ? '' : 'Rentrée retrouvée (à préciser)'});
+    else putOp({...(a === 'gappay' && payOpts(t) ? {pm: payFor(t)} : {}), id: uid(), d: t, amt: x.x, kind: 'in', cat: a === 'gappay' ? 'salaire' : 'autre_in', acc: x.id, note: a === 'gappay' ? '' : 'Rentrée retrouvée (à préciser)'});
     compute(); gapStep(); return; }
   if (a === 'payok'){ openAdd(null, 'in'); Object.assign(draft, {cat: 'salaire', acc: mainAcc(), amt: b.dataset.v, d: b.dataset.d}); drawAdd(); return; }
   if (a === 'snz'){ p.snz = Object.assign({}, p.snz, {[b.dataset.k]: addD(todayISO(), +b.dataset.n || 2)}); saveProf(); render(); toast(b.dataset.n ? 'D\'accord, on verra la semaine prochaine.' : 'D\'accord, je te redemande dans deux jours.'); return; }
@@ -4197,6 +4238,16 @@ document.addEventListener('click', e => {
   if (a === 'delcat'){ const c = p.cats.find(x => x.id === b.dataset.id); if (!c) return; const n = allOps().filter(o => o.kind === 'out' && o.cat === c.id).length;
     ask('Supprimer « ' + c.name + ' » ?', n ? `${sOr(n, 'dépense')} ${n > 1 ? 'gardent' : 'garde'} ce nom, et tes calculs ne changent pas. La catégorie ne sera plus proposée. Tu pourras la rétablir.` : 'Aucune dépense ne l\'utilise.', 'Supprimer', () => { const y = P().cats.find(x => x.id === c.id); if (y && catDrop(y)){ saveProf(); render(); } }); return; }
   if (a === 'tipno'){ (p.tipNo = p.tipNo || {})[b.dataset.k] = todayISO(); saveProf(); render(); toast(weekTip() ? 'D\'accord, je ne t\'en parle plus pendant 3 mois.' : 'D\'accord. Pas d\'autre idée pour l\'instant.'); return; }
+  if (a === 'payadd'){ openAdd(null, 'in'); return; }
+  if (a === 'paym'){ readDraft(); draft.pm = b.dataset.v; drawAdd(); return; }
+  if (a === 'paychk'){ const o = allOps().find(q => q.id === b.dataset.id), v = b.dataset.v; if (!o) return; if (v === 'del'){ const q = removeOp(o.id); render(); toast('Double supprimé.', () => { putOp(q); render(); }); return; }
+    const n = Object.assign({}, o); if (v === 'pay'){ Object.assign(n, {cat: 'salaire', pm: payFor(o.d)}); for (const q of ['traj', 'fun', 'icat', 'rec', 'rm']) delete n[q]; if (!payOpts(o.d)) delete n.pm; } else if (v === 'nopay') n.nopay = true; else if (v === 'two') n.two = true; else n.pm = v === 'next' ? addM(keyOf(o.d), 1) : keyOf(o.d);
+    /* une seule réponse vaut pour toutes les paies déjà notées */
+    if (v === 'next' || v === 'same') for (const q of allOps().filter(q => q.id !== o.id && q.kind === 'in' && q.cat === 'salaire' && !q.pm && +q.d.slice(8) >= 15 && opMonth(q).k === keyOf(q.d))){ removeOp(q.id); putOp(Object.assign({}, q, {pm: v === 'next' ? addM(keyOf(q.d), 1) : keyOf(q.d)})); }
+    removeOp(o.id); putOp(n); paySync(n); saveProf(); render(); toast(v === 'pay' ? 'C\'est noté : ta vraie paie remplace l\'estimation.' : 'C\'est noté.'); return; }
+  if (a === 'care'){ openCare(); return; }
+  if (a === 'caret'){ const c = p.cats.find(x => x.id === b.dataset.c); if (c){ if (b.dataset.v) c.care = b.dataset.v; else delete c.care; p.care = todayISO(); saveProf(); openCare(); } return; }
+  if (a === 'careok'){ p.care = todayISO(); saveProf(); closeSheet(); render(); toast('C\'est noté. Mes conseils en tiennent compte.'); return; }
   if (a === 'catback'){ const c = p.cats.find(x => x.id === b.dataset.id); if (c) delete c.off; saveProf(); render(); return; }
   if (a === 'addfix' && p.onboarded){ openFix(null, b.dataset.n || ''); return; }
   if (a === 'editfix'){ const f = p.fixed.find(x => x.id === b.dataset.id); if (f) openFix(migrateFix(f)); return; }
@@ -4286,7 +4337,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeHelp(
   if (e.key === 'Enter' && draft && ['amt','note','pname','pn','pday','wname'].includes(e.target.id)){ e.preventDefault(); saveDraft(); } });
 $('#fab').addEventListener('click', () => openAdd());
 
-window.__monBudget = {weekAim, weekTips, weekTip, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
+window.__monBudget = {payChecks, payFor, weekAim, weekTips, weekTip, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
 view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
 initStore();
 }
