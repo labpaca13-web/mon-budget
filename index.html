@@ -912,8 +912,14 @@ function kept(W){
 }
 
 /* ce que j'ai vraiment = ce que la banque affiche − ce qui est déjà payé par carte mais pas encore prélevé */
-/* un virement fait le jour où les soldes ont été recopiés : fait après (il les change) ou avant (la banque le comptait déjà) ? */
-const mvLate = (o, b) => !!b && (o.d > b.d || (o.d === b.d && !!o.aft && o.aft > (b.at || '')));
+/* chaque compte garde SON dernier vrai solde (montant, jour, heure). Corriger un compte ne fige jamais l'autre sur un calcul :
+   il continue depuis son propre solde, et tout ce que tu notes ou modifies ensuite y compte encore. */
+function baseOf(b, id){ if (!b) return null; if (b.by && b.by[id]) return b.by[id]; const j = J(), v = (b.v || {})[id], p = P();
+  if (b === j.bank && (b.c || []).includes(id) && j.bank0 && (j.bank0.v || {})[id] != null && !(j.bank0.c || []).includes(id)) return {d: j.bank0.d, v: num(j.bank0.v[id]), at: j.bank0.at || ''};   /* ancien format : on retrouve le vrai solde d'avant */
+  if (v == null || v === ''){ const a = p.accounts.find(x => x.id === id); return a && num(a.bal) ? {d: addD(p.start + '-01', -1), v: num(a.bal), at: '', ini: true} : null; }
+  return {d: b.d, v: num(v), at: b.at || ''}; }
+/* un virement est-il déjà dans le solde donné pour ce compte ? late = « ce compte ne le montrait pas encore à cette heure-là » */
+const isLate = (o, q, id) => !!q && (o.late && o.late[id] ? o.late[id] > (q.at || '') : o.d > q.d || (o.d === q.d && !!o.aft && o.aft > (q.at || '')));
 function trueBal(from){
   const p = P(), j = J(), t = todayISO(), ops = allOps().filter(o => o.acc !== 'cash' && o.d <= t);
   const A = {}; for (const a of p.accounts) A[a.id] = {id: a.id, name: a.name, bank: 0, enc: 0, encD: {}, nextD: null, miss: false};
@@ -921,44 +927,45 @@ function trueBal(from){
   const enc = {}, ED = {}; let encT = 0, nextD = null;
   for (const o of ops){ if (o.kind !== 'out') continue; const dd = debitDate(o); if (dd > t){ const id = acc(o); enc[id] = (enc[id] || 0) + o.amt; encT += o.amt; if (!nextD || dd < nextD) nextD = dd; ED[dd] = (ED[dd] || 0) + o.amt; if (A[id]){ A[id].encD[dd] = (A[id].encD[dd] || 0) + o.amt; A[id].enc += o.amt; if (!A[id].nextD || dd < A[id].nextD) A[id].nextD = dd; } } }
   const b = from || j.bank; if (!b || !b.v || !Object.keys(b.v).length) return {enc, encT, encD: ED, nextD, known: false, accs: Object.values(A)};
-  for (const id in A){ const v = b.v[id]; if (v == null || v === '') A[id].miss = true; else A[id].bank = num(v); }
+  const Q = {}; for (const id in A){ const q = Q[id] = baseOf(b, id); if (!q) A[id].miss = true; else { A[id].bank = q.v; A[id].bd = q.d; A[id].ini = !!q.ini; } }
+  const D0 = id => Q[id] ? Q[id].d : b.d, now = id => from ? baseOf(j.bank, id) : null;
   for (const o of ops){ const id = acc(o); if (!A[id]) continue;
-    if (o.kind === 'move'){ const to = acc({acc: o.to}); if (mvLate(o, b) && !(from && o.aft && o.d === (j.bank || {}).d && mvLate(o, j.bank)) && A[to] && to !== id){ A[id].bank -= o.amt; A[to].bank += o.amt; } continue; }   /* virement entre tes comptes : le total ne bouge pas */
-    if (o.kind === 'in' && o.d > b.d) A[id].bank += o.amt; if (o.kind === 'out'){ const dd = debitDate(o); if (dd > b.d && dd <= t) A[id].bank -= o.amt; } }
-  for (const f of p.fixed){ const id = accFix(f); if (!A[id]) continue; for (let k = keyOf(b.d); k <= keyOf(t); k = addM(k, 1)){ const v = fixedAmt(f, k); if (!v) continue;
-    const due = dueOf(f, k); if (due > b.d && due <= t) A[id].bank -= v; } }
+    if (o.kind === 'move'){ const to = acc({acc: o.to}); if (A[to] && to !== id) for (const [x, s] of [[id, -1], [to, 1]]) if (Q[x] ? isLate(o, Q[x], x) && !((o.late || o.aft) && isLate(o, now(x), x)) : o.d > b.d) A[x].bank += s * o.amt; continue; }   /* virement entre tes comptes : le total ne bouge pas */
+    if (o.kind === 'in' && o.d > D0(id)) A[id].bank += o.amt; if (o.kind === 'out'){ const dd = debitDate(o); if (dd > D0(id) && dd <= t) A[id].bank -= o.amt; } }
+  for (const f of p.fixed){ const id = accFix(f); if (!A[id]) continue; for (let k = keyOf(D0(id)); k <= keyOf(t); k = addM(k, 1)){ const v = fixedAmt(f, k); if (!v) continue;
+    const due = dueOf(f, k); if (due > D0(id) && due <= t) A[id].bank -= v; } }
   const accs = Object.values(A).map(a => Object.assign(a, {real: a.bank - a.enc}));
-  const bank = accs.reduce((s2, a) => s2 + a.bank, 0);
-  return {enc, encT, encD: ED, nextD, known: true, bank, real: bank - encT, age: dayDiff(t, b.d), d: b.d, accs};
+  const bank = accs.reduce((s2, a) => s2 + a.bank, 0), old = accs.reduce((m, a) => a.bd && a.bd < m ? a.bd : m, b.d);
+  return {enc, encT, encD: ED, nextD, known: true, bank, real: bank - encT, age: dayDiff(t, old), d: old, accs};
 }
 
 /* ---------- deux encadrés : ce que chaque compte devrait afficher à la banque aujourd'hui, et le détail pour vérifier ---------- */
 /* point de départ : les derniers soldes recopiés, sinon ceux donnés au début du suivi */
 function snapBase(){ const p = P(), b = J().bank; if (b && b.v && Object.keys(b.v).length) return {b, own: true}; if (!p.accounts.some(a => num(a.bal))) return null; return {b: {d: addD(p.start + '-01', -1), v: Object.fromEntries(p.accounts.map(a => [a.id, num(a.bal)]))}, own: false}; }
-const snapDay = B => B.own ? fdE(B.b.d) : '1er ' + MOIS[+P().start.slice(5) - 1];
+const snapDay = q => q.ini || !J().bank || q.d === addD(P().start + '-01', -1) ? '1er ' + MOIS[+P().start.slice(5) - 1] : fdE(q.d);
 function boxBal(TB){ const B = snapBase(); return !B ? null : B.own ? TB : trueBal(B.b); }
 /* chaque ligne qui mène du solde de départ au solde estimé : la somme tombe toujours juste */
-function accLedger(id){ const B = snapBase(); if (!B) return null; const p = P(), b = B.b, t = todayISO(), T = B.own ? trueBal() : trueBal(b), a = T.accs.find(x => x.id === id); if (!a) return null;
+function accLedger(id){ const B = snapBase(); if (!B) return null; const p = P(), t = todayISO(), T = B.own ? trueBal() : trueBal(B.b), a = T.accs.find(x => x.id === id), b = baseOf(B.b, id); if (!a) return null; if (!b) return {name: a.name, miss: true, L: [], start: 0, end: 0, soon: []};
   const ids = new Set(p.accounts.map(x => x.id)), at = o => ids.has(o.acc) ? o.acc : ids.has(p.defAcc) ? p.defAcc : (p.accounts[0] || {}).id, L = [], card = {};
   for (const o of allOps()){ if (o.acc === 'cash' || o.d > t) continue;
-    if (o.kind === 'move'){ const f = at(o), to = at({acc: o.to}); if (f === to || !mvLate(o, b) || (f !== id && to !== id)) continue; L.push({d: o.d, n: f === id ? 'Virement vers ' + accName(to) : 'Virement depuis ' + accName(f), v: f === id ? -o.amt : o.amt, id: o.id}); continue; }
+    if (o.kind === 'move'){ const f = at(o), to = at({acc: o.to}); if (f === to || (f !== id && to !== id) || !isLate(o, b, id)) continue; L.push({d: o.d, n: f === id ? 'Virement vers ' + accName(to) : 'Virement depuis ' + accName(f), v: f === id ? -o.amt : o.amt, id: o.id}); continue; }
     if (at(o) !== id) continue; if (o.kind === 'in'){ if (o.d > b.d) L.push({d: o.d, n: o.note || catName(o), v: o.amt, id: o.id}); continue; }
     const dd = debitDate(o); if (dd <= b.d || dd > t) continue; if (dd !== o.d){ const c = card[dd] = card[dd] || {d: dd, n: '', v: 0, k: 0}; c.v -= o.amt; c.k++; } else L.push({d: o.d, n: o.note || catName(o), v: -o.amt, id: o.id}); }
   for (const dd in card) L.push(Object.assign(card[dd], {n: 'Débit de la carte (' + sOr(card[dd].k, 'achat') + ')'}));
   for (const f of p.fixed){ if (accFix(f) !== id) continue; for (let k = keyOf(b.d); k <= keyOf(t); k = addM(k, 1)){ const v = fixedAmt(f, k), due = dueOf(f, k); if (v && due > b.d && due <= t) L.push({d: due, n: f.name, v: -v, est: true}); } }
   L.sort((x, y) => x.d < y.d ? 1 : x.d > y.d ? -1 : 0);
-  return {name: a.name, start: num(b.v[id]), miss: a.miss, day: snapDay(B), L, end: a.bank, soon: ((accPlan(T, dueBeforePay(t)).find(x => x.id === id) || {}).ev || [])}; }
+  return {name: a.name, start: b.v, miss: a.miss, day: snapDay(b), L, end: a.bank, soon: ((accPlan(T, dueBeforePay(t)).find(x => x.id === id) || {}).ev || [])}; }
 const cardN = n => n === 'le prélèvement de ta carte' ? 'carte' : n;
-function accBoxes(TB){ const T = boxBal(TB); if (!T || !T.known) return ''; const B = snapBase(), t = todayISO(), AP = accPlan(T, dueBeforePay(t)), A = owedAdv(), age = dayDiff(t, B.b.d), one = AP.length < 2;
-  return `<section class="abx" aria-label="Mes comptes en banque"><div class="abh"><strong>Ce que ta banque devrait afficher</strong><small>${B.own && age < 1 ? 'Tes soldes d\'aujourd\'hui.' : `Mon estimation, depuis tes soldes du ${snapDay(B)}.`}</small></div>
-    <div class="abg${one ? ' one' : ''}">${AP.map(a => { const e = a.ev.find(x => x.v >= 0.5); return `<button class="ab1${!a.miss && a.bank < 0 ? ' neg' : ''}" data-act="accbox" data-id="${esc(a.id)}"><span>${esc(a.name)}</span><b class="num">${a.miss ? '?' : E(a.bank)}</b><small>${a.miss ? 'Solde à recopier' : e ? `${fdE(e.d)} : ${esc(cardN(e.n))} −${E(e.v)}` : 'Rien de prévu d\'ici ta paie'}</small></button>`; }).join('')}</div>
+function accBoxes(TB){ const T = boxBal(TB); if (!T || !T.known) return ''; const B = snapBase(), t = todayISO(), AP = accPlan(T, dueBeforePay(t)), A = owedAdv(), Qs = AP.map(a => baseOf(B.b, a.id)), same = Qs.every(q => q && q.d === (Qs[0] || {}).d), one = AP.length < 2;
+  return `<section class="abx" aria-label="Mes comptes en banque"><div class="abh"><strong>Ce que ta banque devrait afficher</strong><small>${same ? (B.own && Qs[0].d === t ? 'D\'après tes soldes d\'aujourd\'hui.' : `Mon estimation, depuis tes soldes du ${snapDay(Qs[0])}.`) : 'Mon estimation, depuis le dernier vrai solde de chaque compte.'}</small></div>
+    <div class="abg${one ? ' one' : ''}">${AP.map(a => { const e = a.ev.find(x => x.v >= 0.5); return `<button class="ab1${!a.miss && a.bank < 0 ? ' neg' : ''}" data-act="accbox" data-id="${esc(a.id)}"><span>${esc(a.name)}</span><b class="num">${a.miss ? '?' : E(a.bank)}</b>${!same && !a.miss ? `<small>${a.bd === t ? 'Solde corrigé aujourd\'hui' : 'Depuis le ' + snapDay({d: a.bd, ini: a.ini})}</small>` : ''}<small>${a.miss ? 'Solde à recopier' : e ? `${fdE(e.d)} : ${esc(cardN(e.n))} −${E(e.v)}` : 'Rien de prévu d\'ici ta paie'}</small></button>`; }).join('')}</div>
     <p class="small muted">Touche un compte pour voir le calcul ou le corriger.${A.due >= 1 ? ` <button class="link small" data-act="advlist">On te doit ${E(A.due)}</button>` : ''}</p></section>`; }
-function openAccBox(id){ const G = accLedger(id); if (!G) return; const row = (d, n, v, x) => `<li><span class="t"><span>${esc(n)}</span><span class="tiny muted">${d}${x || ''}</span></span><span class="amt${v > 0 ? ' in' : ''}">${v > 0 ? '+' : '−'}${E2(Math.abs(v))}</span></li>`;
+function openAccBox(id){ const G = accLedger(id); if (!G) return; const row = (d, n, v, x, id) => id ? `<li><button class="opbtn" data-act="edit" data-id="${esc(id)}"><span class="t"><span>${esc(n)}</span><span class="tiny muted">${d} · modifier</span></span><span class="amt${v > 0 ? ' in' : ''}">${v > 0 ? '+' : '−'}${E2(Math.abs(v))}</span></button></li>` : `<li><span class="t"><span>${esc(n)}</span><span class="tiny muted">${d}${x || ''}</span></span><span class="amt${v > 0 ? ' in' : ''}">${v > 0 ? '+' : '−'}${E2(Math.abs(v))}</span></li>`;
   openSheet(`<div class="spread"><h2>${esc(G.name)}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     <p class="small" style="margin:0">Ta banque devrait afficher aujourd'hui</p><div class="dbig num" style="font-size:2.75rem">${G.miss ? '?' : E2(G.end)}</div>
     <div class="abfix"><label class="f"><span>Elle affiche autre chose ? Tape le vrai solde</span><input type="text" inputmode="decimal" data-bk="${esc(id)}" placeholder="${esc(E2(G.end))}"></label><button class="btn" data-act="banksave">Corriger ce compte</button></div>
-    ${G.miss ? '' : `<h3>Comment j'arrive à ce chiffre</h3><ul class="list small abl">${G.L.map(x => row(fdS(x.d), x.n, x.v, x.est ? ' · prélèvement supposé passé' : '')).join('') || '<li><span class="t muted">Rien de noté depuis.</span></li>'}<li class="abs"><span class="t"><b>Solde de départ</b><span class="tiny muted">donné le ${esc(G.day)}</span></span><b class="amt">${E2(G.start)}</b></li></ul>
-    <p class="small muted">Un écart avec ta banque ? Compare cette liste avec ton relevé : il manque souvent une paie, un virement ou un prélèvement.</p>`}
+    ${G.miss ? '' : `<h3>Comment j'arrive à ce chiffre</h3><ul class="list small abl">${G.L.map(x => row(fdS(x.d), x.n, x.v, x.est ? ' · prélèvement supposé passé' : '', x.id)).join('') || '<li><span class="t muted">Rien de noté depuis.</span></li>'}<li class="abs"><span class="t"><b>Solde de départ</b><span class="tiny muted">donné le ${esc(G.day)}</span></span><b class="amt">${E2(G.start)}</b></li></ul>
+    <p class="small muted">Un écart avec ta banque ? Compare cette liste avec ton relevé : il manque souvent une paie, un virement ou un prélèvement. Touche une ligne pour la modifier.</p>`}
     ${G.soon.length ? `<h3>Pas encore parti</h3><ul class="list small abl">${G.soon.map(x => row(fdS(x.d), cardN(x.n) === 'carte' ? 'Achats déjà faits par carte' : x.n, -x.v)).join('')}</ul>` : ''}`); }
 
 /* paliers : validés quand ils sont tenus 2 bilans de suite (un mois en joker ne casse pas la série) */
@@ -1034,6 +1041,8 @@ function payChecks(){ const p = P(), out = [], plan = num(p.salary.amount); if (
   for (let i = 1; i < sal.length; i++){ const a = sal[i - 1], b = sal[i]; if (!b.two && opMonth(a).k === opMonth(b).k && Math.abs(a.amt - b.amt) <= a.amt * 0.02 && dayDiff(b.d, a.d) <= 7) out.push({t: 'two', o: b, k: opMonth(b).k}); }
   for (const o of sal) if (!o.pm && +o.d.slice(8) >= 15 && opMonth(o).k === keyOf(o.d)) out.push({t: 'mois', o, k: addM(keyOf(o.d), 1)});
   return out; }
+function foundCards(){ const m = mainAcc(), o = allOps().find(o => o.kind === 'in' && o.note === 'Rentrée retrouvée (à préciser)' && o.acc !== m && !o.okin && P().accounts.some(a => a.id === o.acc) && dayDiff(todayISO(), o.d) <= 20); if (!o) return [];
+  return [`<div class="act k k-save paychk">${chip('repeat')}<div class="ab"><strong>${E2(o.amt)} ajoutés à « ${esc(accName(o.acc))} » : ça venait de « ${esc(accName(m))} » ?</strong><div class="small muted">Si c'est un virement entre tes comptes, il faut aussi le retirer de l'autre.</div></div><div class="row"><button class="btn" data-act="found" data-id="${esc(o.id)}" data-v="1">Oui, c'est un virement</button><button class="btn ghost" data-act="found" data-id="${esc(o.id)}">Non</button></div></div>`]; }
 function payCards(){ return payChecks().slice(0, 1).map(x => { const mo = k => esc(MOIS[+k.slice(5) - 1]), id = esc(x.o.id), [h, s, b] = x.t === 'cat' ? [`${E(x.o.amt)} reçus le ${fdE(x.o.d)} : c'est ta paie ?`, `Tu l'as noté « ${esc(catName(x.o))} ». Si c'est ta paie, elle doit remplacer l'estimation de ${E(x.plan)}, pas s'y ajouter.`, [['pay', 'Oui, c\'est ma paie'], ['nopay', 'Non']]]
     : x.t === 'two' ? ['Ta paie est notée deux fois ?', `Deux paies de ${E(x.o.amt)} pour ${mo(x.k)}.`, [['del', 'Oui, supprimer le double'], ['two', 'Non, j\'en ai bien reçu deux']]]
     : [`Ta paie du ${fdE(x.o.d)} sert à vivre en…`, 'Je la range dans le bon mois, et les prochaines aussi.', [['next', mo(x.k).replace(/^./, c => c.toUpperCase())], ['same', mo(addM(x.k, -1)).replace(/^./, c => c.toUpperCase())]]];
@@ -1107,7 +1116,7 @@ function accRowsHero(TB, st){
   return `<div class="haccs" role="list" aria-label="Détail par compte">${AP.map(a => `<div class="hacc${st.focus === a.id ? ' warn' : ''}" role="listitem">
       <div class="spread"><strong>${esc(a.name)}</strong><span class="hv"><span class="small">vraiment</span> <b>${a.miss ? '?' : E(a.real)}</b></span></div>
       ${a.miss ? `<p class="small" style="margin:.25rem 0 0">Solde pas encore recopié pour ce compte : il est compté à 0 €. <button class="link small" data-act="bank">Le recopier</button></p>`
-        : `<p class="small" style="margin:.25rem 0 0">${TB.age > 0 ? `Ta banque devrait afficher <b>${E(a.bank)}</b> <span class="muted">(relevé du ${fdS(TB.d)} + ce que tu as noté depuis)</span>` : `Ta banque affiche <b>${E(a.bank)}</b>`}${a.enc >= 1 ? ` · carte : <b>−${E(a.enc)}</b> prélevés ${encWhen(a.encD)}` : ''}${a.up - a.enc >= 1 ? ` · prélèvements d'ici ta paie : −${E(a.up - a.enc)}` : ''}.</p>`}
+        : `<p class="small" style="margin:.25rem 0 0">${TB.age > 0 ? `Ta banque devrait afficher <b>${E(a.bank)}</b> <span class="muted">(relevé du ${fdS(a.bd || TB.d)} + ce que tu as noté depuis)</span>` : `Ta banque affiche <b>${E(a.bank)}</b>`}${a.enc >= 1 ? ` · carte : <b>−${E(a.enc)}</b> prélevés ${encWhen(a.encD)}` : ''}${a.up - a.enc >= 1 ? ` · prélèvements d'ici ta paie : −${E(a.up - a.enc)}` : ''}.</p>`}
       ${!a.miss && a.short >= 1 && a.when ? `<p class="small" style="margin:.25rem 0 0">${em('⚠️ ')}<b>${a.bank < 0 ? 'Déjà sous zéro' : 'Passera sous zéro ' + (a.when.d > t ? 'le ' + fdS(a.when.d) : 'dès maintenant')}</b> (il manquera ${E(a.short)}).</p>` : ''}${!a.miss && a.lim ? `<p class="small" style="margin:.25rem 0 0">${em('📞 ')}<b>${a.lim > t ? 'Découvert autorisé dépassé le ' + fdS(a.lim) : 'Découvert autorisé dépassé'}</b> : la banque peut refuser des paiements et prendre des frais. Appelle-la avant : ça se négocie.</p>` : !a.miss && a.od && a.bank < 0 ? `<p class="small" style="margin:.25rem 0 0">Il reste ${E(a.od + a.bank)} avant la limite de ton découvert autorisé.</p>` : ''}</div>`).join('')}</div>
     ${multi ? `<p class="tiny" style="margin:.375rem 0 0;opacity:.85">« Vraiment » = ce que la banque affiche, moins ce que la carte a déjà dépensé. Le grand chiffre en haut, c'est l'addition des ${AP.length} comptes.</p>` : ''}`;
 }
@@ -1251,7 +1260,7 @@ function endCard(e){
 }
 function actionsHtml(TB, ess){
   const p = P(), j = J(), out = [], t = todayISO();
-  { out.push(...retCards(), ...payCards()); const c = advAsk(); if (c) out.push(c); const m = ess && !heroMore ? moneyAlert(TB) : ''; if (m) out.push(m); const cr = careCard(weekGuide(j.on ? weeks() : null, TB)); if (cr) out.push(cr); }
+  { out.push(...retCards(), ...payCards(), ...foundCards()); const c = advAsk(); if (c) out.push(c); const m = ess && !heroMore ? moneyAlert(TB) : ''; if (m) out.push(m); const cr = careCard(weekGuide(j.on ? weeks() : null, TB)); if (cr) out.push(cr); }
   const bd0 = j.on && bilanDue();
   if (bd0){ const ev = addM(keyOf(t), -1); out.push(`<div class="act k k-path">${chip('clip')}<div class="ab"><strong>Ton bilan de ${esc(MOIS[+ev.slice(5) - 1])} est prêt</strong><div class="small muted">5 minutes : tu recopies tes soldes, et on regarde ensemble ce qui a marché, ce qui a coûté, et la prochaine marche.</div></div><button class="btn" data-act="bilan">Faire mon bilan</button></div>`); }
   { const rc = redoCard(j.on ? weeks() : null); if (rc) out.push(rc); else if (j.on){ const cc = checkCard(weeks()); if (cc) out.push(cc); } out.push(...incomeCards()); }
@@ -1279,15 +1288,18 @@ function costTime(a){ const W = J().on ? weeks() : null, w = W && W.cur; if (!w 
 const advName = n => /\bavances?\b|\bavancee?s?\b|rembours|\bcse\b|comite d.entreprise|mutuelle|note de frais|frais pro/.test(deacc(n || ''));
 function advAsk(){ const p = P(), used = new Set(allOps().filter(o => o.kind === 'out').map(o => o.cat)), c = p.cats.find(c => !c.adv && !c.save && !c.nadv && advName(c.name) && used.has(c.id)); if (!c) return '';
   return `<div class="act k k-tip" id="advask">${chip('repeat')}<div class="ab"><strong>« ${esc(c.name)} » : on te rembourse cet argent ?</strong><div class="small muted">Si oui, je le sors de ta semaine et je te rappelle qu'on te le doit.</div></div><div class="row"><button class="btn" data-act="catyes" data-c="${esc(c.id)}">Oui, on me rembourse</button><button class="btn ghost" data-act="catnot" data-c="${esc(c.id)}">Non</button></div></div>`; }
-function openBank(){ const j = J(), v = j.bank && j.bank.d === todayISO() ? j.bank.v : {};
+const bankToday = () => { const b = J().bank, t = todayISO(), v = {}; if (b) for (const a of P().accounts){ const q = baseOf(b, a.id); if (q && q.d === t) v[a.id] = q.v; } return v; };
+function openBank(){ const j = J(), v = bankToday();
   openSheet(`<div class="spread"><h2>Le solde de ma banque</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     <p>Ouvre l'application de ta banque et recopie le solde du jour de chaque compte. ${deferAccs().length ? 'Je déduis ce que tu as déjà payé par carte' : 'À découvert ? Tape un moins devant'}${j.bank ? ', et je te dis s\'il manque quelque chose dans tes notes' : ''}.${j.bank && P().accounts.length > 1 ? ' Un compte laissé vide garde mon calcul.' : ''}</p>${bankInputs(v)}
     <button class="btn wide" data-act="banksave">Voir ce que j'ai vraiment</button>`); setTimeout(() => { const el = $('#panel [data-bk]'); if (el) el.focus(); }, 60); }
 function saveBank(root){
-  const v = readBank(root); if (!v){ toast('Recopie au moins un solde.'); return false; } const j = J(), t = todayISO(), c = [], b = j.bank;
-  if (b && b.v){ for (const a of trueBal().accs) if (v[a.id] == null && !a.miss){ v[a.id] = Math.round(a.bank * 100) / 100; if (b.d !== t || (b.c || []).includes(a.id)) c.push(a.id); } if (b.d !== t) j.bank0 = b; }   /* un compte laissé vide garde mon calcul ; le relevé d'avant sert de comparaison */
-  j.bank = {d: t, v, at: new Date().toISOString()}; if (c.length) j.bank.c = c; saveProf(); return true; }
-function openBilan(){ const j = J(), t = todayISO(), v = j.bank && j.bank.d === t ? j.bank.v : {}, last = palier().last;
+  const v = readBank(root); if (!v){ toast('Recopie au moins un solde.'); return false; } const j = J(), t = todayISO(), c = [], b = j.bank, at = new Date().toISOString(), S = snapBase(), T = S ? (S.own ? trueBal() : trueBal(S.b)) : null, by = {};
+  for (const a of P().accounts){ if (v[a.id] != null){ by[a.id] = {d: t, v: v[a.id], at}; continue; } const q = S && baseOf(S.b, a.id), x = T && T.accs.find(y => y.id === a.id); if (!q || !x || x.miss) continue;
+    by[a.id] = q; v[a.id] = Math.round(x.bank * 100) / 100; if (q.d !== t) c.push(a.id); }   /* un compte laissé vide garde son dernier vrai solde ; le relevé d'avant sert de comparaison */
+  if (S && S.b.d !== t) j.bank0 = S.b;
+  j.bank = {d: t, v, at, by}; if (c.length) j.bank.c = c; saveProf(); return true; }
+function openBilan(){ const j = J(), t = todayISO(), v = bankToday(), last = palier().last;
   openSheet(`<div class="spread"><h2>Ton bilan du ${+t.slice(8)} ${esc(MOIS[+t.slice(5,7) - 1])}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     <p>Ouvre l'appli de ta banque et recopie tes soldes du jour. ${deferAccs().length ? 'Je déduis ce qui est déjà payé par carte, et je' : 'Je'} compare avec tes notes : s'il manque des dépenses, je te propose de les ajouter en un geste.</p>${bankInputs(v)}
     <label class="f"><span>Mon épargne aujourd'hui (livrets)</span><input id="bsav" type="text" inputmode="decimal" value="${esc(svTotal(t) != null ? String(Math.round(svTotal(t))) : last && last.s ? String(last.s).replace('.', ',') : '')}" placeholder="0"><small>${svTotal(t) != null ? 'Calculé d\'après « Mon épargne » : corrige si ta banque affiche autre chose.' : 'Laisse 0 si tu n\'as pas encore d\'épargne.'}</small></label>
@@ -1432,6 +1444,7 @@ function eatCatch(op, all){
 
 /* ---------- ta banque et tes notes : l'écart s'explique et se règle en un geste ---------- */
 let gp = null;
+const gapFrom = id => { const q = baseOf(J().bank0, id); return q ? q.d : J().bank0.d; };
 function bankGaps(){
   const p = P(), j = J(), t = todayISO(), b = j.bank, b0 = j.bank0; if (!b || !b0 || b.d !== t || b0.d >= t || dayDiff(t, b0.d) > 95) return [];
   const T0 = trueBal(b0), near = (x, y) => Math.abs(x - y) < 1, all = allOps(), out = [], g = {};
@@ -1448,14 +1461,19 @@ function bankGaps(){
     const same = all.filter(o => o.d === b0.d && o.kind !== 'move' && o.acc === id && debitDate(o) === o.d).map(o => o.kind === 'in' ? o.amt : -o.amt);
     if (same.some(v => near(v, x)) || (same.length > 1 && near(same.reduce((s, v) => s + v, 0), x))){ delete g[id]; continue; }
     const sal = num(p.salary.amount); if (x > 0 && id === mainAcc() && p.salary.has !== false && sal && x >= sal * 0.5 && !all.some(o => o.kind === 'in' && o.cat === 'salaire' && o.d >= addD(b0.d, -3))){ out.push(Object.assign(base, {t: 'pay'})); delete g[id]; } }
+  /* un virement noté récemment explique souvent l'écart : pas encore arrivé, ou mauvais montant */
+  const mvs = all.filter(o => o.kind === 'move' && dayDiff(t, o.d) >= 0 && dayDiff(t, o.d) <= 6).sort((a, z) => a.d < z.d ? 1 : -1);
+  for (const id in g){ const L = mvs.filter(o => o.acc === id || o.to === id), w = L.find(o => near(g[id].x, o.to === id ? -o.amt : o.amt) && !(o.late && o.late[id])); if (w && !(gp && gp.no.has('w' + id + w.id))){ out.push({id, key: 'w' + id + w.id, t: 'wait', x: g[id].x, n: name(id), mv: w.id, amt: w.amt, dir: w.to === id ? 'in' : 'out'}); delete g[id]; } else if (L[0]) g[id].mv = L[0].id; }
+  /* de l'argent en plus sur un compte secondaire, l'autre compte n'ayant pas été relevé : le plus probable est un virement */
+  for (const id in g){ const m = mainAcc(); if (g[id].x >= 20 && id !== m && !g[id].mv && (b.c || []).includes(m) && !(gp && gp.no.has('mv' + Math.round(g[id].x)))){ out.push({t: 'move', key: 'mv' + Math.round(g[id].x), f: m, to: id, amt: g[id].x, n: name(m), n2: name(id)}); delete g[id]; } }
   const neg = Object.keys(g).filter(id => g[id].x <= -20).sort((a, z) => (z === mainAcc()) - (a === mainAcc()) || g[a].x - g[z].x)[0], pos = Object.keys(g).filter(id => g[id].x >= 20).sort((a, z) => g[z].x - g[a].x)[0];
   if (neg && pos){ const amt = neg === mainAcc() ? -g[neg].x : Math.min(-g[neg].x, g[pos].x); out.push({t: 'move', key: 'mv' + Math.round(amt), f: neg, to: pos, amt: Math.round(amt * 100) / 100, n: name(neg), n2: name(pos)}); if (!gp || !gp.no.has('mv' + Math.round(amt))) return out; }
-  for (const id in g) out.push({id, key: id + ':' + Math.round(g[id].x), x: g[id].x, exp: g[id].exp, now: g[id].now, n: name(id), t: g[id].x < 0 ? 'out' : 'in'});
+  for (const id in g) out.push({id, key: id + ':' + Math.round(g[id].x), x: g[id].x, exp: g[id].exp, now: g[id].now, n: name(id), mv: g[id].mv, t: g[id].x < 0 ? 'out' : 'in'});
   return out;
 }
 /* le dernier débit de carte passé depuis le relevé d'avant : c'est là que se cachent les achats oubliés */
-function debited(id){ const j = J(), t = todayISO(), a = accOf(id); if (!j.bank0 || !rawCut(a, t)) return null; for (const k of [keyOf(t), addM(keyOf(t), -1), addM(keyOf(t), -2)]){ const q = cardPer(a, k); if (q && q.debit <= t && q.debit > j.bank0.d) return q; } return null; }
-function gapSpan(id){ const j = J(), t = todayISO(), q = debited(id); return q ? {a: q.a, b: q.b, card: true} : {a: addD(j.bank0.d, 1), b: t, card: false}; }
+function debited(id){ const j = J(), t = todayISO(), a = accOf(id), g0 = j.bank0 && gapFrom(id); if (!j.bank0 || !rawCut(a, t)) return null; for (const k of [keyOf(t), addM(keyOf(t), -1), addM(keyOf(t), -2)]){ const q = cardPer(a, k); if (q && q.debit <= t && q.debit > g0) return q; } return null; }
+function gapSpan(id){ const j = J(), t = todayISO(), q = debited(id); return q ? {a: q.a, b: q.b, card: true} : {a: addD(gapFrom(id), 1), b: t, card: false}; }
 function gapCatch(id, amt){
   const q = gapSpan(id), dif = !!rawCut(accOf(id), todayISO()); if (q.card){ putCatch({acc: id, a: q.a, b: q.b, amt, d: q.b}); return; }
   /* sans débit différé, la période peut couvrir deux mois : chacun reçoit sa part, au prorata des jours sans note */
@@ -1470,10 +1488,12 @@ function gapStep(){
   const j = J(), row = x => { const i = L.indexOf(x);
     if (x.t === 'late') return `<div class="gap"><p>${em('🕐 ')}<b>${esc(x.w.replace(/^./, c => c.toUpperCase()))}</b> n'est pas encore passé sur « ${esc(x.n)} » (${E2(x.x)}). Rien à faire : garde cette somme de côté.</p></div>`;
     if (x.t === 'early') return `<div class="gap"><p>${em('🕐 ')}<b>${esc(x.w)}</b> est déjà passé sur « ${esc(x.n)} », un peu en avance. Rien à faire.</p></div>`;
+    const mo = x.mv && allOps().find(o => o.id === x.mv), chk = mo ? `<button class="btn" data-act="gapedit" data-id="${esc(mo.id)}">Corriger mon virement de ${E2(mo.amt)}</button>` : '';
+    if (x.t === 'wait') return `<div class="gap"><p>Ton virement de <b>${E2(x.amt)}</b> n'est pas encore visible sur « ${esc(x.n)} » ?</p><p class="small muted">L'écart est exactement ce montant.</p><div class="row"><button class="btn" data-act="gapwait" data-i="${i}">Oui, il est en route</button><button class="btn ghost" data-act="gapedit" data-id="${esc(x.mv)}">Corriger ce virement</button><button class="btn ghost" data-act="gapno" data-i="${i}">Non, autre chose</button></div></div>`;
     if (x.t === 'pay') return `<div class="gap"><p>« ${esc(x.n)} » : ta banque affiche <b>${E2(x.x)} de plus</b> que prévu. C'est ta paie ?</p><div class="row"><button class="btn" data-act="gappay" data-i="${i}">Oui, c'est ma paie</button><button class="btn ghost" data-act="gapin" data-i="${i}">Une autre rentrée</button><button class="btn ghost" data-act="gapno" data-i="${i}">Je ne sais pas</button></div></div>`;
     if (x.t === 'move') return `<div class="gap"><p>As-tu viré de l'argent de « ${esc(x.n)} » vers « ${esc(x.n2)} » sans le noter, environ <b>${E2(x.amt)}</b> ?</p><label class="f" style="margin:.5rem 0"><span>Montant du virement</span><input id="gpmv" type="text" inputmode="decimal" value="${esc(String(x.amt).replace('.', ','))}"></label><div class="row"><button class="btn" data-act="gapmv" data-i="${i}">Oui, le noter</button><button class="btn ghost" data-act="gapno" data-i="${i}">Non</button></div></div>`;
-    if (x.t === 'in') return `<div class="gap"><p>« ${esc(x.n)} » : ta banque affiche <b>${E2(x.x)} de plus</b> que tes notes. Une rentrée pas encore notée ?</p><div class="row"><button class="btn" data-act="gapin" data-i="${i}">Oui, l'ajouter</button><button class="btn ghost" data-act="gapno" data-i="${i}">Je ne sais pas</button></div></div>`;
-    const q = gapSpan(x.id); return `<div class="gap"><p>« ${esc(x.n)} » : ta banque affiche <b>${E2(-x.x)} de moins</b> que tes notes. Ce sont sans doute des dépenses oubliées ${esc(joursTxt(q.a, q.b).replace(/\.$/, ''))}${q.card ? ', prélevées avec ta carte' : ''}.</p><div class="row"><button class="btn" data-act="gapout" data-i="${i}">Les ajouter en une ligne</button><button class="btn ghost" data-act="gapno" data-i="${i}">Je ne sais pas</button></div></div>`; };
+    if (x.t === 'in') return `<div class="gap"><p>« ${esc(x.n)} » : ta banque affiche <b>${E2(x.x)} de plus</b> que tes notes. ${mo ? 'Tu as noté un virement ces jours-ci : son montant est-il le bon ?' : 'Une rentrée pas encore notée ?'}</p><div class="row">${chk}<button class="btn${mo ? ' ghost' : ''}" data-act="gapin" data-i="${i}">${mo ? 'C\'est une autre rentrée' : 'Oui, l\'ajouter'}</button><button class="btn ghost" data-act="gapno" data-i="${i}">Je ne sais pas</button></div></div>`;
+    const q = gapSpan(x.id); return `<div class="gap"><p>« ${esc(x.n)} » : ta banque affiche <b>${E2(-x.x)} de moins</b> que tes notes. ${mo ? 'Le virement noté a peut-être le mauvais montant, ou il manque des dépenses' : 'Ce sont sans doute des dépenses oubliées'} ${esc(joursTxt(q.a, q.b).replace(/\.$/, ''))}${q.card ? ', prélevées avec ta carte' : ''}.</p><div class="row">${chk}<button class="btn${mo ? ' ghost' : ''}" data-act="gapout" data-i="${i}">Les ajouter en une ligne</button><button class="btn ghost" data-act="gapno" data-i="${i}">Je ne sais pas</button></div></div>`; };
   openSheet(`<div class="spread"><h2>Ta banque et tes notes</h2><button class="icon" data-act="gapend" aria-label="Fermer">×</button></div>
     ${why(em('🔎'), 'J\'ai comparé avec ton relevé du ' + fdE(j.bank0.d) + '. Ta banque a toujours raison : on cale tes notes dessus, sans chercher de coupable.')}
     ${[...todo, ...info].map(row).join('')}
@@ -1484,7 +1504,7 @@ function gapEnd(){
   const j = J(), t = todayISO(), id = P().defAcc, nx = gp ? gp.next : null;
   /* la banque et les notes disent la même chose : la période est vérifiée */
   if (j.bank && j.bank0 && j.bank.d === t && j.bank0.d < t && dayDiff(t, j.bank0.d) <= 95 && !(j.bank.c || []).includes(id)){ const a = trueBal(j.bank0).accs.find(x => x.id === id);
-    if (a && !a.miss && j.bank.v[id] != null && Math.abs(num(j.bank.v[id]) - a.bank) < 5){ const q = debited(id); if (q) addCov(q.a, q.b); else if (!rawCut(accOf(id), t)) addCov(addD(j.bank0.d, 1), t); saveProf(); } }
+    if (a && !a.miss && j.bank.v[id] != null && Math.abs(num(j.bank.v[id]) - a.bank) < 5){ const q = debited(id); if (q) addCov(q.a, q.b); else if (!rawCut(accOf(id), t)) addCov(addD(gapFrom(id), 1), t); saveProf(); } }
   gp = null; closeSheet(); render(); if (nx){ nx(); return; } const TB = trueBal(); toast('Ce que tu as vraiment : ' + E(TB.real) + '.');
 }
 
@@ -2347,7 +2367,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.29f', SCHEMA = 9;
+const APPVER = '2026.12.29g', SCHEMA = 9;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2379,6 +2399,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '29 décembre 2026 (7)', s: 'Corriger un compte ne bloque plus l\'autre, et tes virements tombent juste.', x: ['Chaque compte repart de son propre dernier vrai solde. Avant, corriger l\'un figeait l\'autre : un virement modifié ensuite n\'y comptait plus.', 'Quand ton solde ne colle pas, l\'appli regarde d\'abord tes virements récents : pas encore arrivé, ou mauvais montant.']},
   {d: '29 décembre 2026 (6)', s: 'Un encadré par compte : ce que ta banque devrait afficher aujourd\'hui.', x: ['Touche un encadré : tu vois chaque ligne du calcul, depuis le dernier solde que tu as donné.', 'Le chiffre est faux ? Tape le vrai solde au même endroit : seul ce compte est corrigé.']},
   {d: '29 décembre 2026 (5)', s: 'Ta paie, enfin claire : reçue ou estimée, et pour quel mois.', x: ['Mes opérations dit simplement : ce qui rentre, ce qui sort, ce qu\'il restera. Et si ta paie est la vraie ou encore une estimation.', 'En notant ta paie, tu vois et tu choisis le mois qu\'elle fait vivre.', 'Une paie notée deux fois, ou rangée dans « Autre rentrée », est repérée : l\'appli te pose la question.', 'Dis une fois ce qui compte pour toi : mes conseils n\'y toucheront jamais.']},
   {d: '29 décembre 2026 (4)', s: 'Des conseils plus raisonnables : garder ce que tu aimes, et chercher d\'abord ce qui ne prive pas.', x: ['Une idée par semaine : un poste qui a augmenté, tes abonnements, tes petits achats, ou un plaisir une fois de moins. Jamais « arrête tout ».', 'Une idée ne te va pas ? Touche « Autre idée » : elle disparaît pendant 3 mois.', 'L\'effort conseillé est plus doux : 20 % de ta semaine au maximum.']},
@@ -3764,20 +3785,26 @@ function mvHabits(){ const g = {}; for (const o of allOps()){ if (o.kind !== 'mo
   return Object.values(g).sort((a, b) => b.n - a.n || b.op.d.localeCompare(a.op.d)).slice(0, 4).map(x => x.op); }
 function moveImpact(d){
   const a = Math.abs(num(d.amt)), f = accOf(d.acc), t2 = accOf(d.to); if (!f || !t2) return '';
-  const TB = trueBal(), li = (e, x) => `<li><span aria-hidden="true">${em(e)}</span><span>${x}</span></li>`, L = [];
-  if (TB.known && a){ const old = d.isNew ? null : allOps().find(o => o.id === d.id), back = (id, v) => old && old.kind === 'move' && mvLate(old, J().bank) ? (old.acc === id ? old.amt : old.to === id ? -old.amt : 0) : 0;
-    const A = id => (TB.accs || []).find(x => x.id === id), af = A(d.acc), at = A(d.to), later = d.d > todayISO();
-    if (d.d < TB.d || (d.d === TB.d && d.inc)) L.push(li('✅', `Tes soldes recopiés le ${fdS(TB.d)} comptent déjà ce virement : ils ne bougent pas.`));
-    else if (af && at && !af.miss && !at.miss){ const fr = af.real + back(d.acc), tr = at.real + back(d.to);
-      L.push(li('➡️', `<strong>${esc(f.name)}</strong> : ${E(fr)} → <strong>${E(fr - a)}</strong>${fr - a < 0 ? ` ${em('⚠️ ')}<b>passerait sous zéro</b>` : ''}`));
-      L.push(li('⬅️', `<strong>${esc(t2.name)}</strong> : ${E(tr)} → <strong>${E(tr + a)}</strong>`));
-      if (later) L.push(li('📅', `Daté du ${fdS(d.d)} : les soldes ci-dessus bougeront ce jour-là.`)); } }
-  L.push(li('🟰', `Ton total ne change pas${TB.known ? ` (${E(TB.real)})` : ''} : ni ta semaine, ni ton budget, ni tes catégories ne bougent. Ce n'est ni une dépense ni une rentrée.`));
+  const TB = trueBal(), li = (e, x) => `<li><span aria-hidden="true">${em(e)}</span><span>${x}</span></li>`, L = []; let dt = 0;
+  if (TB.known && a && !mvAsk(d).some(g => !mvAns(d, g))){ const op = mvOp(d), old = d.isNew ? null : allOps().find(o => o.id === d.id), later = d.d > todayISO();
+    if (later) L.push(li('📅', `Prévu le ${fdS(d.d)} : tes comptes bougeront ce jour-là.`));
+    else for (const [id, s, e] of [[d.acc, -1, '➡️'], [d.to, 1, '⬅️']]){ const x = TB.accs.find(y => y.id === id), q = baseOf(J().bank, id); if (!x || x.miss || !q) continue; const nm = `<strong>${esc(x.name)}</strong>`;
+      const was = old ? (old.acc === id ? -1 : old.to === id ? 1 : 0) * (isLate(old, q, id) ? old.amt : 0) : 0, is = isLate(op, q, id) ? s * a : 0, to = x.bank - was + is; dt += is - was;
+      L.push(li(e, Math.abs(is - was) < 0.005 ? `${nm} : reste à ${E(x.bank)}${is ? '' : ', ce virement est déjà dans le solde que tu as donné'}.` : `${nm} : ${E(x.bank)} → <strong>${E(to)}</strong>${to < 0 ? ` ${em('⚠️ ')}<b>sous zéro</b>` : ''}`)); } }
+  L.push(Math.abs(dt) >= 0.005 && TB.known ? li('🟰', `Ton total passe de ${E(TB.real)} à <strong>${E(TB.real + dt)}</strong>. Ta semaine et ton budget ne bougent pas.`) : li('🟰', `Ton total ne change pas${TB.known ? ` (${E(TB.real)})` : ''} : ni ta semaine, ni ton budget, ni tes catégories ne bougent. Ce n'est ni une dépense ni une rentrée.`));
   return `<div class="impact"><div class="small" style="font-weight:600;margin-bottom:.375rem">Ce qui va se passer</div><ul class="ilist">${L.join('')}</ul></div>`;
 }
-const mvIncHtml = d => { const b = J().bank; return !b || !b.v || d.d !== b.d ? '' : `<div class="f"><span style="font-weight:500">Tu as recopié tes soldes ce jour-là. Ce virement était déjà fait à ce moment ?</span><div class="seg" style="margin-top:.5rem"><button data-act="mvinc" data-v="" aria-pressed="${!d.inc}">Non, il est venu après</button><button data-act="mvinc" data-v="1" aria-pressed="${!!d.inc}">Oui, déjà fait</button></div></div>`; };
+/* les soldes donnés le jour même du virement : un groupe par relevé (même heure) */
+function mvAsk(d){ const G = []; for (const id of [d.acc, d.to]){ const q = baseOf(J().bank, id); if (!q || q.d !== d.d) continue; const g = G.find(x => x.at === (q.at || '')); if (g) g.ids.push(id); else G.push({at: q.at || '', ids: [id], q}); } return G; }
+function mvAns(d, g){ d.ans = d.ans || {}; if (d.ans[g.at] === undefined && !d.isNew){ const o = allOps().find(x => x.id === d.id); if (o) d.ans[g.at] = isLate(o, g.q, g.ids[0]) ? 'after' : 'in'; } return d.ans[g.at]; }
+const mvIncHtml = d => mvAsk(d).map(g => { const v = mvAns(d, g); return `<div class="f"><span style="font-weight:500">Tu as donné le solde de ${g.ids.map(i => '« ' + esc(accName(i)) + ' »').join(' et ')} ce jour-là. Ce virement y était déjà ?</span><div class="seg" style="margin-top:.5rem"><button data-act="mvinc" data-k="${esc(g.at)}" data-v="in" aria-pressed="${v === 'in'}">Oui, déjà dedans</button><button data-act="mvinc" data-k="${esc(g.at)}" data-v="after" aria-pressed="${v === 'after'}">Non, pas encore</button></div></div>`; }).join('');
+const after = at => { const n = new Date().toISOString(); return n > (at || '') ? n : new Date(+new Date(at) + 1000).toISOString(); };
+/* l'opération telle qu'elle sera enregistrée, avec ce que chaque compte montrait déjà */
+function mvOp(d){ const op = {id: d.id, d: d.d, amt: Math.round(Math.abs(num(d.amt)) * 100) / 100, kind: 'move', cat: 'move', acc: d.acc, to: d.to, note: (d.note || '').trim().slice(0, 80)}, old = d.isNew ? null : allOps().find(x => x.id === d.id), late = {};
+  for (const g of mvAsk(d)) if (mvAns(d, g) === 'after') for (const id of g.ids) late[id] = old && isLate(old, g.q, id) && ((old.late || {})[id] || old.aft) || after(g.at);
+  if (Object.keys(late).length) op.late = late; return op; }
 function drawMove(){
-  const p = P(), d = draft; mvFix(d); if (d.inc == null) d.inc = !d.isNew && !d.aft; const L = MACCS(), H = d.isNew ? mvHabits() : [];
+  const p = P(), d = draft; mvFix(d); const L = MACCS(), H = d.isNew ? mvHabits() : [];
   const y = new Date(); y.setDate(y.getDate() - 1); const yest = iso(y);
   openSheet(`<div class="spread"><h2>${d.isNew ? 'Nouveau virement' : 'Modifier le virement'}${ib('virement')}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     ${why(em('🔁'), 'Tu déplaces de l\'argent d\'un de tes comptes à un autre. Une seule saisie : l\'appli retire le montant du premier et l\'ajoute au second.')}
@@ -3798,8 +3825,8 @@ function saveMove(){
   readDraft(); const d = draft, amt = Math.abs(num(d.amt)); mvFix(d);
   if (!amt){ toast('Tape un montant.'); const a = $('#amt'); if (a) a.focus(); return; }
   if (!d.acc || !d.to || d.acc === d.to){ toast('Choisis deux comptes différents.'); return; }
-  const op = {id: d.id, d: d.d, amt: Math.round(amt * 100) / 100, kind: 'move', cat: 'move', acc: d.acc, to: d.to, note: (d.note || '').trim().slice(0, 80)};
-  if (!d.inc && J().bank && op.d === J().bank.d) op.aft = d.aft && !d.isNew ? d.aft : new Date().toISOString();
+  if (mvAsk(d).some(g => !mvAns(d, g))){ toast('Dis-moi si ce virement était déjà dans le solde que tu as donné.'); const q = $('#mvinc'); if (q) q.scrollIntoView({block: 'center'}); return; }
+  const op = mvOp(d);
   if (!d.isNew) removeOp(op.id); putOp(op); closeSheet(); render();
   toast(em('🔁 ') + 'Virement de ' + E2(op.amt) + ' noté : ' + (accOf(op.acc) || {}).name + ' → ' + (accOf(op.to) || {}).name + '. Ton total ne change pas.');
 }
@@ -3893,7 +3920,7 @@ function saveDraft(){
   if (draft.kind === 'wish'){ saveWish(); return; }
   if (draft.kind === 'move'){ saveMove(); return; }
   if (draft.kind === 'plan'){ savePlan(); return; }
-  readDraft(); const amt = Math.abs(num(draft.amt));
+  readDraft(); if (!draft.d) draft.d = todayISO(); if (!draft.cat && draft.kind !== 'move') draft.cat = draft.kind === 'in' ? 'salaire' : defCat(); const amt = Math.abs(num(draft.amt));
   if (!amt){ toast('Tape un montant.'); $('#amt').focus(); return; }
   const op = {id: draft.id, d: draft.d, amt: Math.round(amt * 100) / 100, kind: draft.kind, cat: draft.cat, acc: draft.acc || P().defAcc, note: (draft.note || '').trim().slice(0, 80)}; opFlags(op, draft);
   if (op.kind === 'out' && isAdv(op.cat) && draft.cap === '_part' && !(num(draft.capv) > 0)){ toast('Indique combien on va te rendre.'); const cv0 = $('#capv'); if (cv0) cv0.focus(); return; }
@@ -4151,7 +4178,7 @@ document.addEventListener('click', e => {
   if (a === 'edit'){ const op = allOps().find(o => o.id === b.dataset.id); if (op) openAdd(op); return; }
   if (a === 'kind' && b.dataset.v === 'plan'){ readDraft(); Object.assign(draft, {kind: 'plan', name: draft.name || draft.note || '', n: draft.n || 4, pStart: draft.pStart || keyOf(todayISO()), day: draft.day || '', wish: !!draft.wish}); drawAdd(); return; }
   if (a === 'quick'){ readDraft(); const o = draft.hab[+b.dataset.i]; if (o){ Object.assign(draft, {amt: o.amt, cat: o.cat, acc: o.acc, note: o.note || '', from: o.id}); if (o.icat) draft.icat = o.icat; else delete draft.icat; drawAdd(); } return; }
-  if (a === 'again'){ const src = allOps().find(o => o.id === draft.id); if (!src) return; const op = Object.assign({}, src, {id: uid(), d: todayISO()}); for (const q of ['sp', 'cv', 'src', 'rec', 'rm', 'pays', 'aft', 'pm', 'two', 'nopay']) delete op[q]; if (op.kind === 'in' && op.cat === 'salaire' && payOpts(op.d)) op.pm = payFor(op.d); if (op.kind === 'move' && J().bank && op.d === J().bank.d) op.aft = new Date().toISOString(); putOp(op); closeSheet(); render();
+  if (a === 'again'){ const src = allOps().find(o => o.id === draft.id); if (!src) return; const op = Object.assign({}, src, {id: uid(), d: todayISO()}); for (const q of ['sp', 'cv', 'src', 'rec', 'rm', 'pays', 'aft', 'late', 'pm', 'two', 'nopay']) delete op[q]; if (op.kind === 'in' && op.cat === 'salaire' && payOpts(op.d)) op.pm = payFor(op.d); if (op.kind === 'move') for (const g of mvAsk(op)) for (const id of g.ids) (op.late = op.late || {})[id] = after(g.at); putOp(op); closeSheet(); render();
     toast('Refait aujourd\'hui : ' + (op.note || catName(op)) + ', ' + E2(op.amt) + '.', () => { removeOp(op.id); render(); }); return; }
   if (a === 'pn'){ readDraft(); draft.n = +b.dataset.v; const pc = $('#pn'); if (pc) pc.value = ''; drawPlan(); return; }
   if (a === 'pwish'){ readDraft(); draft.wish = !!b.dataset.v; if (draft.wish && draft.pStart < curKey()) draft.pStart = curKey(); drawPlan(); return; }
@@ -4161,7 +4188,7 @@ document.addEventListener('click', e => {
     if (was === 'in'){ draft.to = draft.acc; draft.acc = null; } else if (!draft.accSet || draft.acc === 'cash') draft.acc = mainAcc(); mvFix(draft); drawAdd(); return; }
   if (a === 'mvfrom'){ readDraft(); draft.acc = b.dataset.v; if (draft.to === draft.acc) draft.to = null; mvFix(draft); drawAdd(); return; }
   if (a === 'mvto'){ readDraft(); if (b.dataset.v !== draft.acc) draft.to = b.dataset.v; drawAdd(); return; }
-  if (a === 'mvinc'){ readDraft(); draft.inc = !!b.dataset.v; drawMove(); return; }
+  if (a === 'mvinc'){ readDraft(); (draft.ans = draft.ans || {})[b.dataset.k] = b.dataset.v; drawMove(); return; }
   if (a === 'mvswap'){ readDraft(); const x = draft.acc; draft.acc = draft.to; draft.to = x; drawAdd(); return; }
   if (a === 'mvq'){ readDraft(); const o = mvHabits()[+b.dataset.i]; if (o) Object.assign(draft, {amt: o.amt, acc: o.acc, to: o.to, note: o.note || ''}); drawAdd(); return; }
   if (a === 'mvnote'){ openAdd(null, 'move'); Object.assign(draft, {acc: b.dataset.f, to: b.dataset.t, amt: b.dataset.a || ''}); drawAdd(); return; }
@@ -4184,6 +4211,9 @@ document.addEventListener('click', e => {
   if (a === 'ctok' || a === 'ctadd'){ const R = ctCalc(), was = JSON.stringify(COV()); if (R.gap == null) return; const op = a === 'ctadd' && R.gap >= 1 ? putCatch({acc: R.a.id, a: R.per.a, b: R.end, amt: R.gap, cat: ($('#ctcat') || {}).value}) : null; if (R.a.id === p.defAcc){ addCov(R.per.a, R.end); if (ct.w === 'cur') p.chk = todayISO(); } saveProf(); closeSheet(); render();
     toast(op ? E2(op.amt) + ' ajoutés. Tes chiffres sont à jour.' : 'Période vérifiée : tes chiffres sont justes.', () => { if (op) removeOp(op.id); P().cov = JSON.parse(was); saveProf(); render(); }); return; }
   if (a === 'gapend'){ gapEnd(); return; }
+  if (a === 'found'){ const o = allOps().find(q => q.id === b.dataset.id); if (!o) return; removeOp(o.id); putOp(b.dataset.v ? {id: o.id, d: o.d, amt: o.amt, kind: 'move', cat: 'move', acc: mainAcc(), to: o.acc, note: ''} : Object.assign({}, o, {okin: true})); render(); toast(b.dataset.v ? em('🔁 ') + 'C\'est corrigé : retiré de « ' + accName(mainAcc()) + ' ».' : 'C\'est noté.'); return; }
+  if (a === 'gapwait'){ const x = gp && gp.L[+b.dataset.i], o = x && allOps().find(q => q.id === x.mv); if (!o) return; const n = Object.assign({}, o, {late: Object.assign({}, o.late, {[x.id]: after((baseOf(J().bank, x.id) || {}).at)})}); removeOp(o.id); putOp(n); compute(); gapStep(); return; }
+  if (a === 'gapedit'){ const o = allOps().find(q => q.id === b.dataset.id); gp = null; closeSheet(); render(); if (o) openAdd(o); return; }
   if (/^gap(no|in|pay|out|mv)$/.test(a)){ const x = gp && gp.L[+b.dataset.i]; if (!x) return; const t = todayISO();
     if (a === 'gapno') gp.no.add(x.key); else if (a === 'gapout') gapCatch(x.id, -x.x); else if (a === 'gapmv'){ const v = Math.abs(num(($('#gpmv') || {}).value)) || x.amt; putOp({id: uid(), d: t, amt: Math.round(v * 100) / 100, kind: 'move', cat: 'move', acc: x.f, to: x.to, note: ''}); }
     else putOp({...(a === 'gappay' && payOpts(t) ? {pm: payFor(t)} : {}), id: uid(), d: t, amt: x.x, kind: 'in', cat: a === 'gappay' ? 'salaire' : 'autre_in', acc: x.id, note: a === 'gappay' ? '' : 'Rentrée retrouvée (à préciser)'});
@@ -4368,7 +4398,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeHelp(
   if (e.key === 'Enter' && draft && ['amt','note','pname','pn','pday','wname'].includes(e.target.id)){ e.preventDefault(); saveDraft(); } });
 $('#fab').addEventListener('click', () => openAdd());
 
-window.__monBudget = {accLedger, snapBase, payChecks, payFor, weekAim, weekTips, weekTip, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
+window.__monBudget = {baseOf, saveBank, accLedger, snapBase, payChecks, payFor, weekAim, weekTips, weekTip, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
 view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
 initStore();
 }
