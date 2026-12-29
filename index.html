@@ -199,7 +199,7 @@ details.pdet{border-top:1px solid var(--line);margin-top:.625rem;padding-top:.25
 .gap{background:var(--soft);border:1px solid var(--line);border-radius:.875rem;padding:.75rem .875rem;margin:.625rem 0}.gap p{margin:0}.gap .row{margin-top:.625rem;gap:.375rem}.gap .btn{min-height:2.75rem;padding:.5rem .75rem;font-size:.875rem}
 .chk{display:flex;gap:.625rem;align-items:flex-start;padding:.5rem 0;cursor:pointer}.chk input{width:1.375rem;height:1.375rem;min-height:0;flex:none;margin:.125rem 0 0}.chk>span{flex:1 1 auto}.chk small{display:block;color:var(--mut);font-size:.8125rem;line-height:1.4;font-weight:400}
 .daycard{border:1px solid color-mix(in oklab,var(--teal) 30%,var(--line));background:linear-gradient(160deg,color-mix(in oklab,var(--teal) 14%,var(--soft)),var(--soft));border-radius:1.5rem;padding:1.25rem 1.375rem;margin:0 0 1.125rem}.daycard p{margin:.25rem 0 0}.dlab{font-weight:600;margin-top:.5rem}.dbig{font:700 3.5rem/1.05 "Space Grotesk",sans-serif;letter-spacing:-.02em;margin:.125rem 0}
-.dbig{font-size:clamp(3.75rem,19vw,5.5rem);line-height:1}.duntil{font-weight:500;margin:.25rem 0 0}.daycard .wsay{display:flex;gap:.625rem;align-items:flex-start;margin:1rem 0 0}.wdot{flex:none;width:.875rem;height:.875rem;border-radius:50%;background:#1f9d63;margin-top:.3rem}.w-slow .wdot{background:#d99100}.w-stop .wdot{background:#d6402b}.w-check .wdot{background:#8b8b93}
+.dbig{font-size:clamp(3.75rem,19vw,5.5rem);line-height:1}.duntil{font-weight:500;margin:.25rem 0 0}.daycard .wsay{display:flex;gap:.625rem;align-items:flex-start;margin:1rem 0 0}.wdot{flex:none;width:.875rem;height:.875rem;border-radius:50%;background:#1f9d63;margin-top:.3rem}.wsay small{display:block;margin-top:.375rem;color:var(--mut);font-size:.875rem;line-height:1.4}.w-slow .wdot{background:#d99100}.w-stop .wdot{background:#d6402b}.w-check .wdot{background:#8b8b93}
 .w-slow.daycard{background:color-mix(in oklab,#f2b01e 16%,var(--soft));border-color:color-mix(in oklab,#f2b01e 45%,var(--line))}.w-stop.daycard{background:color-mix(in oklab,#e2513c 13%,var(--soft));border-color:color-mix(in oklab,#e2513c 40%,var(--line))}.w-check.daycard{background:var(--soft);border-color:var(--line)}
 .daycard .dmain{width:100%;min-height:3.75rem;font-size:1.125rem;margin:1.125rem 0 .375rem}.dsm{display:flex;flex-wrap:wrap;gap:0 1.25rem}.dsm .link{min-height:2.75rem}
 .solde{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.125rem .75rem;width:100%;font:inherit;color:inherit;text-align:left;background:none;border:1px solid var(--line);border-radius:1rem;padding:.875rem 1.125rem;min-height:2.75rem;margin:0 0 1.125rem;cursor:pointer}.solde b{font-weight:600}.solde b::after{content:" ›";color:var(--mut)}.solde small{flex:1 0 100%;color:var(--mut)}
@@ -1498,19 +1498,30 @@ function dayGuide(W, TB){
 function weekGuide(W, TB){
   const t = todayISO(), w = W && W.cur, ms = monday(t), me = addD(ms, 6), dl = dayDiff(me, t) + 1; let lim, spent, src = 'week';
   if (w && w.joker) return {joker: true, me, spent: w.spend};
-  if (w){ lim = w.eff; spent = w.spend; } else { const L = lifeMonth(); if (!L) return null; lim = L * 7 / 30.4; spent = lifeIn(allOps().filter(o => o.sp || o.d <= t), ms, t); src = 'est'; }
+  if (w){ lim = w.eff; spent = w.spend; } else { const L = lifeMonth(); if (!L) return null; const f0 = allOps().reduce((m, o) => o.kind === 'out' && o.d < m ? o.d : m, t), n = f0 > ms ? dayDiff(me, f0) + 1 : 7;   /* on commence en cours de semaine : seulement la part des jours qui restent */
+    lim = L * n / 30.4; spent = lifeIn(allOps().filter(o => o.sp || o.d <= t), ms, t); src = 'est'; }
   const U = TB.known ? dueBeforePay(t) : null, after = U ? TB.real - U.sum : null, over = Math.max(0, spent - lim); let left = lim - spent;
   if (after > 0){ const cap = after * Math.min(1, dl / Math.max(1, dayDiff(U.np.d, t))); if (cap < left * 0.95){ left = cap; src = 'bank'; } }
   return {left, lim, spent, over, src, me, dl, neg: TB.known && TB.real < 0, low: after != null && after <= 0, lab: U ? U.np.lab : ''};
 }
+/* budget serré : une seule recommandation. Combien viser (d'après ce qui manque dans le mois), et le geste le plus simple (d'après tes vrais achats). */
+function weekAim(G){
+  const p = P(), m = C.byKey[curKey()], gap = m && !m.first ? m.out - m.income : 0, t = todayISO();
+  if (!G.lim || !(G.neg || G.low || G.src === 'bank' || gap > 0 || (m && m.end < num(p.min)))) return null;
+  const cut = Math.min(G.left * 0.5, Math.max(G.lim * 0.1, Math.min(G.lim * 0.3, gap > 0 ? gap * 12 / 52 : G.lim * 0.2))), aim = Math.round((G.left - cut) / 5) * 5, keep = Math.floor(G.left) - aim; if (aim < 5 || keep < 1) return null;
+  const from = addD(t, -28), g = {}; for (const o of allOps()) if (isLife(o) && !o.sp && !o.xof && o.d >= from && o.d <= t){ const c = p.cats.find(x => x.id === o.cat); if (!c || c.id === lifeCat0() || /course|aliment|transport|essence|carbur|sante|pharma|medec|enfant|ecole|cantine|creche/.test(deacc(c.name + ' ' + c.id))) continue; const x = g[c.id] = g[c.id] || {n: c.name, s: 0, k: 0}; x.s += o.amt; x.k++; }
+  const top = Object.values(g).filter(x => x.k >= 2).sort((a, b) => b.s - a.s)[0];
+  return {aim, keep, tip: top && top.s >= 20 ? `Où freiner : « ${esc(top.n)} », ${E(top.s)} en 4 semaines.` : ''};
+}
 function weekSay(G, W){   /* une phrase : tout va bien, ralentis, ou stop */
-  const w = W && W.cur, sil = silence(), day = Math.floor(G.left / G.dl), per = G.dl > 1 ? `Ça fait environ ${E(day)} par jour.` : 'C\'est pour aujourd\'hui.', el = (8 - G.dl) / 7;
+  const w = W && W.cur, sil = silence(), day = Math.floor(G.left / G.dl), per = G.dl > 1 ? `Ça fait environ ${E(day)} par jour.` : 'C\'est pour aujourd\'hui.', el = (8 - G.dl) / 7, A = weekAim(G), aim = A ? `<b>Vise plutôt ${E(A.aim)}</b> : ${E(A.keep)} resteront sur ton compte.${A.tip ? `<small>${A.tip}</small>` : ''}` : '';
   if (G.left < 1) return ['stop', G.dl > 1 ? 'Stop jusqu\'à lundi' : 'Stop pour aujourd\'hui', (G.over >= 1 ? `Tu as dépassé ta semaine de ${E(G.over)}${G.src === 'est' ? '' : ', je l\'étale sur les suivantes'}.` : 'Ta semaine est utilisée en entier.') + ' Garde l\'essentiel : manger, te déplacer, te soigner.'];
   if (sil >= 3 || (w && w.n === 0 && !w.spend && w.unk > 0 && lastKnown())) return ['check', 'À vérifier', `${sil >= 1 ? 'Rien de noté depuis ' + sOr(sil, 'jour') : 'Rien de noté cette semaine'} : il te reste peut-être moins. <button class="link small" data-act="redo">Me remettre à jour</button>`];
-  if (G.neg) return ['slow', 'Ralentis', 'Tu es à découvert : garde cette somme pour l\'indispensable.'];
-  if (G.low) return ['slow', 'Ralentis', 'Ton compte sera trop juste avant ta paie : garde cette somme pour l\'indispensable.'];
-  if (G.src === 'bank') return ['slow', 'Ralentis', `C'est ce que ton compte permet, avec ce qui doit encore partir avant ${esc(G.lab.replace(/^la prochaine paie/, 'ta paie'))}.`];
-  if (G.spent > 0 && G.spent / G.lim > el + 0.15) return ['slow', 'Ralentis', `Tu vas plus vite que la semaine. ${per}`];
+  if (G.neg) return ['slow', 'Ralentis', aim ? 'Tu es à découvert. ' + aim : 'Tu es à découvert : garde cette somme pour l\'indispensable.'];
+  if (G.low) return ['slow', 'Ralentis', aim ? 'Ton compte sera juste avant ta paie. ' + aim : 'Ton compte sera trop juste avant ta paie : garde cette somme pour l\'indispensable.'];
+  if (G.src === 'bank') return ['slow', 'Ralentis', aim ? 'Ton compte ne permet pas plus d\'ici dimanche. ' + aim : `C'est ce que ton compte permet, avec ce qui doit encore partir avant ${esc(G.lab.replace(/^la prochaine paie/, 'ta paie'))}.`];
+  if (G.spent > 0 && G.spent / G.lim > el + 0.15) return ['slow', 'Ralentis', `Tu vas plus vite que la semaine. ${aim || per}`];
+  if (aim) return ['slow', 'Budget serré', aim];
   return ['good', 'Tout va bien', G.src === 'est' ? per + ' Ce premier mois, c\'est un simple repère : j\'observe.' : per];
 }
 function homeCard(W, TB){
@@ -1983,7 +1994,7 @@ const HELP = {
     i: 'Rien ici ne modifie tes comptes : ce sont tes propres chiffres, mis en valeur.',
     c: 'Vise la régularité plutôt que l\'exploit : 3 semaines tenues valent mieux qu\'une semaine parfaite suivie d\'un abandon.'},
   jour: {t: 'Je peux dépenser', w: 'Ce qui te reste pour vivre jusqu\'à dimanche soir : courses, sorties, plaisirs. Tes prélèvements sont déjà comptés à part.',
-    a: [['Tout va bien', 'tu es dans ton rythme.'], ['Ralentis', 'tu vas trop vite, ou ton compte sera juste avant ta paie.'], ['Stop jusqu\'à lundi', 'ta semaine est utilisée : garde l\'essentiel.'], ['À vérifier', 'rien n\'est noté depuis plusieurs jours, le chiffre est peut-être trop haut.']],
+    a: [['Tout va bien', 'tu es dans ton rythme.'], ['Ralentis', 'tu vas trop vite, ou ton compte sera juste avant ta paie.'], ['Vise plutôt…', 'ton budget est serré : ce montant laisse un peu d\'argent sur ton compte. C\'est un conseil, pas une limite.'], ['Stop jusqu\'à lundi', 'ta semaine est utilisée : garde l\'essentiel.'], ['À vérifier', 'rien n\'est noté depuis plusieurs jours, le chiffre est peut-être trop haut.']],
     i: 'Je prends ton budget de la semaine, moins ce que tu as noté. Si ton compte ne permet pas autant d\'ici ta paie, je prends le chiffre le plus bas. L\'argent avancé (CSE, frais pro) n\'est pas compté.',
     c: 'C\'est le seul chiffre à regarder. Ce n\'est pas une somme à atteindre : c\'est une limite haute.'},
   chemin: {t: 'Mon chemin', w: 'Tout ce qui t\'aide à changer tes habitudes, au même endroit. Rien n\'est obligatoire, et l\'ordre est libre.',
@@ -2258,7 +2269,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.29b', SCHEMA = 9;
+const APPVER = '2026.12.29c', SCHEMA = 9;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2290,6 +2301,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '29 décembre 2026 (3)', s: 'Quand ton budget est serré, un conseil court : combien viser, et le geste le plus simple.', x: ['Sous ton chiffre de la semaine : « Vise plutôt 90 € : 20 € resteront sur ton compte ». Si tout va bien, rien ne s\'ajoute.']},
   {d: '29 décembre 2026 (2)', s: 'Un accueil beaucoup plus simple : un seul chiffre, ce que tu peux dépenser jusqu\'à dimanche.', x: ['Un chiffre, une phrase (Tout va bien, Ralentis, Stop), un gros bouton, et une seule chose à faire à la fois. Le reste est dans « Voir le détail ».', 'Rentrées d\'argent : crée tes propres types avec « + Nouvelle », comme pour les dépenses.', 'Supprimer une catégorie ne change plus tes anciens calculs : elle est rangée, et tu peux la rétablir.', 'Deux appareils modifiés en même temps : tes catégories et tes charges sont réunies, rien n\'est perdu.']},
   {d: '29 décembre 2026', s: 'Argent qu\'on va te rembourser : il ne casse plus ta semaine.', x: ['En créant une catégorie, une case « On me remboursera » (CSE, mutuelle, employeur, ami).', 'Si une catégorie déjà créée ressemble à une avance, l\'appli te pose la question une fois.']},
   {d: '28 décembre 2026 (7)', s: 'Virement entre tes comptes : il compte tout de suite, même si tu as recopié tes soldes le même jour.', x: ['Avant, un virement noté le jour où tu avais recopié tes soldes ne changeait pas le détail de tes comptes. Maintenant, l\'appli te demande s\'il était déjà fait à ce moment-là.', 'Dans tes opérations, un virement se trouve au même endroit que les dépenses notées ce jour-là.']},
@@ -4258,7 +4270,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeHelp(
   if (e.key === 'Enter' && draft && ['amt','note','pname','pn','pday','wname'].includes(e.target.id)){ e.preventDefault(); saveDraft(); } });
 $('#fab').addEventListener('click', () => openAdd());
 
-window.__monBudget = {num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
+window.__monBudget = {weekAim, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
 view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
 initStore();
 }
