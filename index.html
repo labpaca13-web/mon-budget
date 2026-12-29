@@ -1213,6 +1213,10 @@ function costTime(a){ const W = J().on ? weeks() : null, w = W && W.cur; if (!w 
   return s + '.'; }
 
 /* ---------- feuilles du parcours ---------- */
+/* une catégorie dont le nom parle de remboursement : l'appli le demande au lieu de la compter en silence comme une dépense */
+const advName = n => /\bavances?\b|\bavancee?s?\b|rembours|\bcse\b|comite d.entreprise|mutuelle|note de frais|frais pro/.test(deacc(n || ''));
+function advAsk(){ const p = P(), used = new Set(allOps().filter(o => o.kind === 'out').map(o => o.cat)), c = p.cats.find(c => !c.adv && !c.save && !c.nadv && advName(c.name) && used.has(c.id)); if (!c) return '';
+  return `<div class="hint row" id="advask" style="justify-content:space-between"><span><strong>${em('💼 ')}« ${esc(c.name)} » : on te rembourse cet argent ?</strong> Si oui, je le sors de ta semaine et je te rappelle qu'on te le doit.</span><span class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn" data-act="catyes" data-c="${esc(c.id)}">Oui, on me rembourse</button><button class="btn ghost" data-act="catnot" data-c="${esc(c.id)}">Non</button></span></div>`; }
 function openBank(){ const j = J(), v = j.bank && j.bank.d === todayISO() ? j.bank.v : {};
   openSheet(`<div class="spread"><h2>Le solde de ma banque</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
     <p>Ouvre l'application de ta banque et recopie le solde du jour de chaque compte. ${deferAccs().length ? 'Je déduis ce que tu as déjà payé par carte' : 'À découvert ? Tape un moins devant'}${j.bank ? ', et je te dis s\'il manque quelque chose dans tes notes' : ''}.${j.bank && P().accounts.length > 1 ? ' Un compte laissé vide garde mon calcul.' : ''}</p>${bankInputs(v)}
@@ -1709,6 +1713,7 @@ function openSupport(){ openSheet(`<div class="spread"><h2>${em('🫶 ')}Quand �
 /* ---------- « je ne sais pas comment le noter » : on part de la situation, pas des catégories ---------- */
 const catsNew = new Set();   /* catégories créées par le guide : gardées seulement si une opération s'en sert */
 function catsTidy(){ if (!catsNew.size) return; const p = P(), used = new Set(allOps().map(o => o.cat)); p.cats = p.cats.filter(c => !catsNew.has(c.id) || used.has(c.id)); catsNew.clear(); saveProf(); }
+document.addEventListener('input', e => { if (e.target.id === 'ncname'){ const x = $('#ncadv'); if (x && !x.dataset.t) x.checked = advName(e.target.value); } else if (e.target.id === 'ncadv') e.target.dataset.t = '1'; });
 function advFriend(){ const p = P(); let c = p.cats.find(x => x.adv && (x.id === 'avproche' || /proche|ami|perso/i.test(x.name))); if (!c){ c = {id: 'avproche', name: 'Avancé à un proche', b: 0, adv: true}; p.cats.push(c); catsNew.add(c.id); } return c.id; }
 function advPro(){ const p = P(); let c = p.cats.find(x => x.adv && x.id !== 'avproche' && !/proche|ami|perso/i.test(x.name)); if (!c){ c = {id: 'fraispro', name: 'Frais pro', b: 0, adv: true}; p.cats.push(c); catsNew.add(c.id); } return c.id; }
 const hasCat = id => P().cats.some(c => c.id === id), saveCat = () => (P().cats.find(c => c.save) || {id: 'epargne'}).id;
@@ -2220,7 +2225,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.28g', SCHEMA = 8;
+const APPVER = '2026.12.29a', SCHEMA = 8;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2246,6 +2251,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '29 décembre 2026', s: 'Argent qu\'on va te rembourser : il ne casse plus ta semaine.', x: ['En créant une catégorie, une case « On me remboursera » (CSE, mutuelle, employeur, ami).', 'Si une catégorie déjà créée ressemble à une avance, l\'appli te pose la question une fois.']},
   {d: '28 décembre 2026 (7)', s: 'Virement entre tes comptes : il compte tout de suite, même si tu as recopié tes soldes le même jour.', x: ['Avant, un virement noté le jour où tu avais recopié tes soldes ne changeait pas le détail de tes comptes. Maintenant, l\'appli te demande s\'il était déjà fait à ce moment-là.', 'Dans tes opérations, un virement se trouve au même endroit que les dépenses notées ce jour-là.']},
   {d: '28 décembre 2026 (6)', s: 'Plus de fausse alerte : un appareil synchronisé ne te demande plus de relier un fichier.', x: ['Le message « Tes comptes ne sont gardés que dans la mémoire de Chrome » s\'affichait à tort sur un ordinateur bien synchronisé. Il a disparu.', 'Si un appareil se déconnecte vraiment, un message le dit, avec un bouton « Me reconnecter ».']},
   {d: '28 décembre 2026 (5)', s: 'Moins de rappels : quand tes appareils sont synchronisés, une seule copie par mois suffit.', x: ['Sur le téléphone synchronisé, plus aucun rappel de sauvegarde.', 'Sur l\'ordinateur, un rappel par mois, pas plus.']},
@@ -3176,7 +3182,7 @@ function render(){ { const bf = document.getElementById('bootfail'); if (bf && S
   S.prof.journey = Object.assign(jdef(), S.prof.journey || {}); for (const f of S.prof.fixed) if (isPlan(f) && f.wish && !f.wAt){ f.wAt = todayISO(); saveSoon(); }
   compute(); $('#fab').hidden = false; document.body.classList.remove('nofab');
   const banner = S.conflict ? `<p class="hint row" style="justify-content:space-between;border:2px solid var(--gold)"><span><strong>${em('🔄 ')}Tes comptes ont été modifiés sur un autre appareil</strong> (ou dans une autre fenêtre). Pour ne rien écraser, ta dernière modification ici n'a pas été enregistrée. Recharge, puis refais-la si besoin.</span><button class="btn" data-act="reloadfile">Recharger mes comptes</button></p>`
-    : S.mode === 'local' ? `<div id="lbar">${linkBar()}</div>` : (S.dbErr ? '<p class="hint">Connexion perdue : recharge la page pour retrouver tes données.</p>' : '');
+    : S.mode === 'local' ? `<div id="lbar">${linkBar()}</div>${P() && P().onboarded ? advAsk() : ''}` : (S.dbErr ? '<p class="hint">Connexion perdue : recharge la page pour retrouver tes données.</p>' : '');
   const upd = newVer && verBar ? `<p class="hint row" style="justify-content:space-between;border:2px solid var(--mint)"><span><strong>${em('✨ ')}Une nouvelle version de Mon budget est en ligne.</strong> Rien à retaper : tes comptes, ta connexion et ta phrase secrète restent en place.</span><button class="btn" data-act="upd">Mettre à jour</button></p>` : '';
   app.innerHTML = upd + banner + ({today: todayView, ops: opsView, path: pathView, months: monthsView, settings: settingsView}[view])(); runDo();
   if (!S.prof.tourSeen && !tourOn && !$('#sheet').classList.contains('open')){ tourOn = true; setTimeout(() => { if ($('#sheet').classList.contains('open')){ tourOn = false; return; } openTour(0); }, 450); }
@@ -3686,10 +3692,10 @@ function drawAdd(){
     <label class="f"><span>Montant</span><input id="amt" class="amount-in" type="text" inputmode="decimal" placeholder="0,00 €" value="${esc(d.amt === '' ? '' : String(d.amt).replace('.', ','))}"></label>
     ${d.kind === 'out' ? `<div id="ptime">${addExtra(d)}</div>` : ''}
     <div class="f"><span style="font-weight:500">${d.kind === 'in' ? 'Quelle rentrée ?' : 'Pour quoi ?'}</span><div class="chips" style="margin-top:.5rem">${cats.map(([id, n]) => { const ic = catEmo({kind: d.kind === 'in' ? 'in' : 'out', cat: id}, n); return `<button data-act="cat" data-v="${esc(id)}" aria-pressed="${d.cat === id}">${ic ? ic + ' ' : ''}${esc(n)}</button>`; }).join('')}${d.kind === 'out' ? `<button data-act="newcat" aria-pressed="${!!d.newCat}">+ Nouvelle</button>` : ''}</div>
-      ${d.kind === 'out' && d.newCat ? `<div class="row" style="margin-top:.5rem"><input id="ncname" type="text" maxlength="40" placeholder="Nom de la catégorie" aria-label="Nom de la catégorie" style="flex:1 1 10rem;width:auto"><button class="btn ghost" data-act="newcatok">Créer</button></div>` : ''}</div>
+      ${d.kind === 'out' && d.newCat ? `<div class="row" style="margin-top:.5rem"><input id="ncname" type="text" maxlength="40" placeholder="Nom de la catégorie" aria-label="Nom de la catégorie" style="flex:1 1 10rem;width:auto"><button class="btn ghost" data-act="newcatok">Créer</button></div><label class="chk" style="margin-top:.5rem"><input type="checkbox" id="ncadv"><span><b>On me remboursera</b><small>CSE, mutuelle, employeur, ami… Ça ne compte pas dans ta semaine.</small></span></label>` : ''}</div>
     ${svPick(d)}
     ${d.kind === 'in' && d.cat === 'remb_av' ? `<div class="f"><span style="font-weight:500">Ce que ce virement rembourse</span><div id="paybox" style="margin-top:.5rem">${payBox(d)}</div></div>` : ''}
-    ${d.kind === 'out' && isAdv(d.cat) ? `<div class="f"><span style="font-weight:500">Combien te sera remboursé ?</span><div class="chips" style="margin-top:.5rem">${(d.cat === 'avproche' ? [] : CAPS()).map(x => `<button data-act="cap" data-v="${esc(x.id)}" aria-pressed="${d.cap === x.id}">${esc(x.n)} <span class="muted">(${E2(num(x.v))} max)</span></button>`).join('')}<button data-act="cap" data-v="" aria-pressed="${!d.cap}">Tout</button><button data-act="cap" data-v="_part" aria-pressed="${d.cap === '_part'}">Une partie seulement</button></div>
+    ${d.kind === 'out' && isAdv(d.cat) ? `<div class="f"><span style="font-weight:500">Combien te sera remboursé ?</span><div class="chips" style="margin-top:.5rem">${(d.cat === 'avproche' || (!d.cap && advName((P().cats.find(c => c.id === d.cat) || {}).name) && !/frais/.test(deacc((P().cats.find(c => c.id === d.cat) || {}).name))) ? [] : CAPS()).map(x => `<button data-act="cap" data-v="${esc(x.id)}" aria-pressed="${d.cap === x.id}">${esc(x.n)} <span class="muted">(${E2(num(x.v))} max)</span></button>`).join('')}<button data-act="cap" data-v="" aria-pressed="${!d.cap}">Tout</button><button data-act="cap" data-v="_part" aria-pressed="${d.cap === '_part'}">Une partie seulement</button></div>
       <p class="small" id="capnote" style="margin:.5rem 0 0">${capNote(d)}</p></div>` : ''}
     ${d.kind === 'out' && !isSave(d.cat) && !isAdv(d.cat) ? `<div class="f"><button class="cdcbtn" data-act="cdc" aria-pressed="${!!d.cdc}">${em('💘 ')}C'est un coup de cœur</button> <span class="tiny muted">pour suivre tes plaisirs, sans culpabilité</span></div>` : ''}
     <div class="f"><span style="font-weight:500">${d.kind === 'in' ? 'Arrivée sur' : 'Payé avec'}</span><div class="seg" style="margin-top:.5rem">${ACCS().filter(a => d.kind === 'out' || a.id !== 'cash').map(a => `<button data-act="acc" data-v="${esc(a.id)}" aria-pressed="${(d.acc || p.defAcc) === a.id}">${esc(a.name)}</button>`).join('')}</div></div>
@@ -4054,7 +4060,7 @@ document.addEventListener('click', e => {
   if (a === 'cas'){ casDo(+b.dataset.i); return; }
   if (a === 'casx'){ casX(b.dataset.v); return; }
   if (a === 'newcat'){ readDraft(); draft.newCat = !draft.newCat; drawAdd(); setTimeout(() => { const x = $('#ncname'); if (x) x.focus(); }, 40); return; }
-  if (a === 'newcatok'){ const n = ($('#ncname') || {}).value.trim().slice(0, 40); if (!n){ toast('Donne-lui un nom.'); return; } readDraft(); const ex = p.cats.find(c => deacc(c.name) === deacc(n)), c = ex || {id: 'c' + uid(), name: n, b: 0}; if (!ex) p.cats.push(c); saveProf(); draft.cat = c.id; draft.newCat = false; drawAdd(); return; }
+  if (a === 'newcatok'){ const n = ($('#ncname') || {}).value.trim().slice(0, 40); if (!n){ toast('Donne-lui un nom.'); return; } readDraft(); const ex = p.cats.find(c => deacc(c.name) === deacc(n)), c = ex || {id: 'c' + uid(), name: n, b: 0}; if (!ex) p.cats.push(c); if (($('#ncadv') || {}).checked && !c.save){ c.adv = true; c.b = 0; } else if (!ex && advName(n)) c.nadv = true; saveProf(); draft.cat = c.id; draft.newCat = false; drawAdd(); return; }
   if (a === 'addremb'){ openAdd(null, 'in'); Object.assign(draft, {cat: 'remb_av', acc: mainAcc()}); drawAdd(); return; }
   if (a === 'cap'){ readDraft(); draft.cap = b.dataset.v; draft.capv = ''; draft.capvOn = false; drawAdd(); return; }
   if (a === 'capvon'){ readDraft(); draft.capvOn = true; drawAdd(); setTimeout(() => { const x = $('#capv'); if (x) x.focus(); }, 50); return; }
@@ -4081,6 +4087,7 @@ document.addEventListener('click', e => {
   if (a === 'capadd'){ (p.advCaps = p.advCaps || []).push({id: 'k' + uid(), n: '', v: ''}); saveProf(); render(); return; }
   if (a === 'capdel'){ (p.advCaps || []).splice(+b.dataset.i, 1); saveProf(); render(); return; }
   if (a === 'addcat'){ p.cats.push({id: 'c' + uid(), name: 'Nouvelle catégorie', b: 0}); saveProf(); render(); return; }
+  if (a === 'catyes' || a === 'catnot'){ const c = p.cats.find(x => x.id === b.dataset.c); if (!c) return; if (a === 'catyes'){ c.adv = true; c.b = 0; } else c.nadv = true; saveProf(); render(); toast(a === 'catyes' ? em('💼 ') + 'C\'est noté : « ' + c.name + ' » ne compte plus dans ta semaine.' : 'D\'accord, « ' + c.name + ' » reste une dépense normale.'); return; }
   if (a === 'catadv'){ const c = p.cats.find(x => x.id === b.dataset.c); if (!c) return; c.adv = !c.adv; if (c.adv) c.b = 0; saveProf(); render(); toast(c.adv ? '💼 « ' + c.name + ' » : argent avancé. Il ne compte plus dans ta semaine.' : '« ' + c.name + ' » redevient une dépense du quotidien.'); return; }
   if (a === 'delcat'){ const c = p.cats[+b.dataset.i]; ask('Supprimer « ' + c.name + ' » ?', 'Les dépenses déjà notées dans cette catégorie resteront comptées dans « Autre ».', 'Supprimer', () => { p.cats.splice(+b.dataset.i, 1); saveProf(); render(); }); return; }
   if (a === 'addfix' && p.onboarded){ openFix(null, b.dataset.n || ''); return; }
