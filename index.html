@@ -202,7 +202,8 @@ details.pdet{border-top:1px solid var(--line);margin-top:.625rem;padding-top:.25
 .dbig{font-size:clamp(3.75rem,19vw,5.5rem);line-height:1}.duntil{font-weight:500;margin:.25rem 0 0}.daycard .wsay{display:flex;gap:.625rem;align-items:flex-start;margin:1rem 0 0}.wdot{flex:none;width:.875rem;height:.875rem;border-radius:50%;background:#1f9d63;margin-top:.3rem}.wsay small .link{font-size:inherit;color:inherit}.wsay small{display:block;margin-top:.375rem;color:var(--mut);font-size:.875rem;line-height:1.4}.w-slow .wdot{background:#d99100}.w-stop .wdot{background:#d6402b}.w-check .wdot{background:#8b8b93}
 .w-slow.daycard{background:color-mix(in oklab,#f2b01e 16%,var(--soft));border-color:color-mix(in oklab,#f2b01e 45%,var(--line))}.w-stop.daycard{background:color-mix(in oklab,#e2513c 13%,var(--soft));border-color:color-mix(in oklab,#e2513c 40%,var(--line))}.w-check.daycard{background:var(--soft);border-color:var(--line)}
 .daycard .dmain{width:100%;min-height:3.75rem;font-size:1.125rem;margin:1.125rem 0 .375rem}.dsm{display:flex;flex-wrap:wrap;gap:0 1.25rem}.dsm .link{min-height:2.75rem}
-.solde{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.125rem .75rem;width:100%;font:inherit;color:inherit;text-align:left;background:none;border:1px solid var(--line);border-radius:1rem;padding:.875rem 1.125rem;min-height:2.75rem;margin:0 0 1.125rem;cursor:pointer}.solde b{font-weight:600}.solde b::after{content:" ›";color:var(--mut)}.solde small{flex:1 0 100%;color:var(--mut)}
+.abx{margin:0 0 1.25rem}.abh{display:flex;flex-direction:column;gap:.125rem;margin:0 0 .625rem}.abh small{color:var(--mut)}.abg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.75rem),1fr));gap:.625rem}.ab1{display:flex;flex-direction:column;gap:.25rem;text-align:left;font:inherit;color:inherit;background:var(--bg);border:1.5px solid var(--line);border-radius:1.125rem;padding:.875rem 1rem;cursor:pointer;min-width:0;overflow-wrap:anywhere}.ab1>span{font-weight:500;font-size:.9375rem;line-height:1.3}.ab1 b{font:700 1.75rem/1.1 "Space Grotesk",sans-serif;margin-top:auto;white-space:nowrap}.ab1 small{color:var(--mut);font-size:.8125rem;line-height:1.35}.ab1.neg{border-color:color-mix(in oklab,#e2513c 55%,var(--line))}.ab1.neg b{color:light-dark(#b3301d,#ff9c8c)}.abx>p{margin:.5rem 0 0}
+.abfix{background:var(--soft);border-radius:1rem;padding:.875rem 1rem;margin:.875rem 0}.abfix .f{margin:0 0 .625rem}.abl .t{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.abl .abs{border-top:2px solid var(--ink)}
 .newin{margin-top:.625rem}.setrow input,.setrow span{min-width:0;overflow-wrap:anywhere}.chips button{overflow-wrap:anywhere;max-width:100%}
 .nav button{white-space:nowrap}@media (min-width:701px) and (max-width:960px){.nav button{padding:.625rem .5rem;font-size:.9375rem}}
 .chgrid{display:grid;gap:1rem;margin-top:1rem;align-items:start}@media (min-width:900px){.chgrid{grid-template-columns:1fr 1fr}}.pcard h2{margin:0 0 .625rem;font-size:1.25rem}.pcard .row{gap:.5rem}.pcard .btn.ghost,.daycard .btn.ghost{background:var(--bg);border:1px solid var(--line)}.okline a,.act a,.bulb a{color:inherit;font-weight:500}
@@ -931,6 +932,35 @@ function trueBal(from){
   return {enc, encT, encD: ED, nextD, known: true, bank, real: bank - encT, age: dayDiff(t, b.d), d: b.d, accs};
 }
 
+/* ---------- deux encadrés : ce que chaque compte devrait afficher à la banque aujourd'hui, et le détail pour vérifier ---------- */
+/* point de départ : les derniers soldes recopiés, sinon ceux donnés au début du suivi */
+function snapBase(){ const p = P(), b = J().bank; if (b && b.v && Object.keys(b.v).length) return {b, own: true}; if (!p.accounts.some(a => num(a.bal))) return null; return {b: {d: addD(p.start + '-01', -1), v: Object.fromEntries(p.accounts.map(a => [a.id, num(a.bal)]))}, own: false}; }
+const snapDay = B => B.own ? fdE(B.b.d) : '1er ' + MOIS[+P().start.slice(5) - 1];
+function boxBal(TB){ const B = snapBase(); return !B ? null : B.own ? TB : trueBal(B.b); }
+/* chaque ligne qui mène du solde de départ au solde estimé : la somme tombe toujours juste */
+function accLedger(id){ const B = snapBase(); if (!B) return null; const p = P(), b = B.b, t = todayISO(), T = B.own ? trueBal() : trueBal(b), a = T.accs.find(x => x.id === id); if (!a) return null;
+  const ids = new Set(p.accounts.map(x => x.id)), at = o => ids.has(o.acc) ? o.acc : ids.has(p.defAcc) ? p.defAcc : (p.accounts[0] || {}).id, L = [], card = {};
+  for (const o of allOps()){ if (o.acc === 'cash' || o.d > t) continue;
+    if (o.kind === 'move'){ const f = at(o), to = at({acc: o.to}); if (f === to || !mvLate(o, b) || (f !== id && to !== id)) continue; L.push({d: o.d, n: f === id ? 'Virement vers ' + accName(to) : 'Virement depuis ' + accName(f), v: f === id ? -o.amt : o.amt, id: o.id}); continue; }
+    if (at(o) !== id) continue; if (o.kind === 'in'){ if (o.d > b.d) L.push({d: o.d, n: o.note || catName(o), v: o.amt, id: o.id}); continue; }
+    const dd = debitDate(o); if (dd <= b.d || dd > t) continue; if (dd !== o.d){ const c = card[dd] = card[dd] || {d: dd, n: '', v: 0, k: 0}; c.v -= o.amt; c.k++; } else L.push({d: o.d, n: o.note || catName(o), v: -o.amt, id: o.id}); }
+  for (const dd in card) L.push(Object.assign(card[dd], {n: 'Débit de la carte (' + sOr(card[dd].k, 'achat') + ')'}));
+  for (const f of p.fixed){ if (accFix(f) !== id) continue; for (let k = keyOf(b.d); k <= keyOf(t); k = addM(k, 1)){ const v = fixedAmt(f, k), due = dueOf(f, k); if (v && due > b.d && due <= t) L.push({d: due, n: f.name, v: -v, est: true}); } }
+  L.sort((x, y) => x.d < y.d ? 1 : x.d > y.d ? -1 : 0);
+  return {name: a.name, start: num(b.v[id]), miss: a.miss, day: snapDay(B), L, end: a.bank, soon: ((accPlan(T, dueBeforePay(t)).find(x => x.id === id) || {}).ev || [])}; }
+const cardN = n => n === 'le prélèvement de ta carte' ? 'carte' : n;
+function accBoxes(TB){ const T = boxBal(TB); if (!T || !T.known) return ''; const B = snapBase(), t = todayISO(), AP = accPlan(T, dueBeforePay(t)), A = owedAdv(), age = dayDiff(t, B.b.d), one = AP.length < 2;
+  return `<section class="abx" aria-label="Mes comptes en banque"><div class="abh"><strong>Ce que ta banque devrait afficher</strong><small>${B.own && age < 1 ? 'Tes soldes d\'aujourd\'hui.' : `Mon estimation, depuis tes soldes du ${snapDay(B)}.`}</small></div>
+    <div class="abg${one ? ' one' : ''}">${AP.map(a => { const e = a.ev.find(x => x.v >= 0.5); return `<button class="ab1${!a.miss && a.bank < 0 ? ' neg' : ''}" data-act="accbox" data-id="${esc(a.id)}"><span>${esc(a.name)}</span><b class="num">${a.miss ? '?' : E(a.bank)}</b><small>${a.miss ? 'Solde à recopier' : e ? `${fdE(e.d)} : ${esc(cardN(e.n))} −${E(e.v)}` : 'Rien de prévu d\'ici ta paie'}</small></button>`; }).join('')}</div>
+    <p class="small muted">Touche un compte pour voir le calcul ou le corriger.${A.due >= 1 ? ` <button class="link small" data-act="advlist">On te doit ${E(A.due)}</button>` : ''}</p></section>`; }
+function openAccBox(id){ const G = accLedger(id); if (!G) return; const row = (d, n, v, x) => `<li><span class="t"><span>${esc(n)}</span><span class="tiny muted">${d}${x || ''}</span></span><span class="amt${v > 0 ? ' in' : ''}">${v > 0 ? '+' : '−'}${E2(Math.abs(v))}</span></li>`;
+  openSheet(`<div class="spread"><h2>${esc(G.name)}</h2><button class="icon" data-act="close" aria-label="Fermer">×</button></div>
+    <p class="small" style="margin:0">Ta banque devrait afficher aujourd'hui</p><div class="dbig num" style="font-size:2.75rem">${G.miss ? '?' : E2(G.end)}</div>
+    <div class="abfix"><label class="f"><span>Elle affiche autre chose ? Tape le vrai solde</span><input type="text" inputmode="decimal" data-bk="${esc(id)}" placeholder="${esc(E2(G.end))}"></label><button class="btn" data-act="banksave">Corriger ce compte</button></div>
+    ${G.miss ? '' : `<h3>Comment j'arrive à ce chiffre</h3><ul class="list small abl">${G.L.map(x => row(fdS(x.d), x.n, x.v, x.est ? ' · prélèvement supposé passé' : '')).join('') || '<li><span class="t muted">Rien de noté depuis.</span></li>'}<li class="abs"><span class="t"><b>Solde de départ</b><span class="tiny muted">donné le ${esc(G.day)}</span></span><b class="amt">${E2(G.start)}</b></li></ul>
+    <p class="small muted">Un écart avec ta banque ? Compare cette liste avec ton relevé : il manque souvent une paie, un virement ou un prélèvement.</p>`}
+    ${G.soon.length ? `<h3>Pas encore parti</h3><ul class="list small abl">${G.soon.map(x => row(fdS(x.d), cardN(x.n) === 'carte' ? 'Achats déjà faits par carte' : x.n, -x.v)).join('')}</ul>` : ''}`); }
+
 /* paliers : validés quand ils sont tenus 2 bilans de suite (un mois en joker ne casse pas la série) */
 function needMonth(){ const k = curKey(), ms = C.months.filter(m => m.k >= k).slice(0, 12); return ms.length ? ms.reduce((s, m) => s + m.fixed - (m.fixedSave || 0) + m.spendPlan, 0) / ms.length : 0; }
 const PAL = [
@@ -1577,12 +1607,11 @@ function homeCard(W, TB){
   if (!G) say = '<p>Dis-moi à peu près combien tu dépenses par mois pour vivre : je te donnerai ton chiffre de la semaine. <button class="link small" data-act="goset" data-sec="budgets">L\'indiquer</button></p>';
   else if (G.joker) say = `<p><b>Mois en joker</b> : pas de limite, pas de rattrapage.${G.spent ? ' Dépensé cette semaine : ' + E(G.spent) + '.' : ''}</p>`;
   else { const [c, word, x] = weekSay(G, W); cls = c; v = E(Math.max(0, Math.floor(G.left))); until = G.dl > 1 ? 'jusqu\'à dimanche soir' : 'jusqu\'à ce soir'; say = `<p class="wsay"><span class="wdot" aria-hidden="true"></span><span><b>${word}.</b> ${x}</span></p>`; }
-  const A = owedAdv();
-  return `<section class="daycard w-${cls}" aria-label="Ma semaine"><div class="small">${esc(jourTxt(t).replace(/^./, c => c.toUpperCase()))}${ib('jour')}</div>
+  return `${accBoxes(TB)}<section class="daycard w-${cls}" aria-label="Ma semaine"><div class="small">${esc(jourTxt(t).replace(/^./, c => c.toUpperCase()))}${ib('jour')}</div>
     ${v ? `<div class="dlab">Je peux dépenser</div><div class="dbig num">${v}</div><div class="duntil">${until}</div>` : ''}${say}
     <button class="btn dmain" data-act="add">${em('✍️ ')}J'ai dépensé</button>
     <div class="dsm"><button class="link small" data-act="add" data-kind="in">J'ai reçu de l'argent</button><button class="link small" data-act="pause">J'ai envie d'acheter</button><button class="link small" data-act="slip">J'ai craqué</button></div></section>
-    ${TB.known && !heroMore ? `<button class="solde" data-act="heromore"><span>Ce que j'ai vraiment</span><b>${E(TB.real)}</b>${A.due >= 1 ? `<small>On te doit ${E(A.due)} en plus</small>` : ''}</button>` : ''}`;
+`;
 }
 /* ce qui demande un geste côté argent : un virement à faire, un découvert qui approche. Une seule carte, avec le geste. */
 function moneyAlert(TB){
@@ -2222,7 +2251,7 @@ function progressCard(W){
 
 /* ---------- et dans 10 ans ? : simulation année par année ---------- */
 let monthsMode = 'm', projLast = null;
-function projO(){ const p = P(), o = p.proj = Object.assign({sal: null, g: 1.5, base: null, extra: 0, share: 50, jr: true, r: 1.7, end: +todayISO().slice(0, 4) + 10, ev: []}, p.proj || {}); for (const [k, a, b] of [['g', -20, 20], ['r', -20, 20], ['share', 0, 100], ['extra', -1e6, 1e6]]) o[k] = Math.max(a, Math.min(b, num(o[k]))); return o; }
+function projO(){ const p = P(), o = p.proj = Object.assign({sal: null, g: 1.5, base: null, extra: 0, share: 50, jr: true, r: 1.7, end: +todayISO().slice(0, 4) + 10, ev: []}, p.proj || {}); for (const [k, a, b] of [['g', -20, 20], ['r', -20, 20], ['share', 0, 100], ['extra', -1e6, 1e6], ['end', +todayISO().slice(0, 4) + 1, +todayISO().slice(0, 4) + 40]]) o[k] = Math.max(a, Math.min(b, num(o[k]))); return o; }
 function svMonthly(){ let s = 0; for (const f of P().fixed) if (!isPlan(f) && f.to && svOf(f.to)) s += verAt(migrateFix(f), curKey()).m.reduce((a, v) => a + num(v), 0) / 12; return Math.round(s); }
 function jrBase(){ const K = C.cal; if (K && K.ok) return {b: K.base, est: false}; return {b: P().cats.filter(LIFE).reduce((a, c) => a + num(c.b), 0), est: true}; }
 const freedAt = i => { if (i < 2) return 0; const B = jrBase().b; return Math.min(num(J().step) * (i - 1), B * 0.4); };
@@ -2308,7 +2337,7 @@ function projHover(e){
 function projUpd(el){
   const o = projO(), k = el.dataset.pj;
   if (k === 'jr'){ o.jr = el.checked; const bx = el.closest('.jrbox'); if (bx){ bx.classList.toggle('on', o.jr); const st = bx.querySelector('.jrst'); if (st) st.textContent = o.jr ? 'Oui : compté' : 'Non : pas compté'; } } else if (k === 'sal'){ o.sal = el.value.trim() === '' ? null : num(el.value); const s = $('#pv-salY'); if (s) s.textContent = 'soit ' + E((o.sal != null ? o.sal : num(P().salary.amount)) * 12) + ' par an'; }
-  else { o[k] = num(el.value); const lab = $('#pv-' + k); if (lab) lab.textContent = PF[k](projO()[k]);
+  else { o[k] = num(el.value); Object.assign(o, projO()); P().proj = o; const lab = $('#pv-' + k); if (lab) lab.textContent = PF[k](projO()[k]);
     document.querySelectorAll('[data-pj="' + k + '"]').forEach(x => { if (x !== el) x.value = x.dataset.exact ? String(o[k]).replace('.', ',') : o[k]; }); }
   const out = $('#pout'); if (out) out.innerHTML = projOut(o); saveSoon();
 }
@@ -2318,7 +2347,7 @@ const ico = n => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const chip = n => `<span class="ic">${ico(n)}</span>`;
 /* ---------- ressenti : humeurs, emojis, « pourquoi je suis là », « ce qui va se passer » ----------
    Tout passe par ces fonctions : on peut changer le ton (emojis ou sobre) en un seul endroit. */
-const APPVER = '2026.12.29e', SCHEMA = 9;
+const APPVER = '2026.12.29f', SCHEMA = 9;
 const UI = () => { const p = P(); if (!p) return {theme: 'auto', emo: true}; p.ui = Object.assign({theme: 'auto', emo: true}, p.ui || {}); return p.ui; };
 const EMO = () => UI().emo !== false;
 const em = s => EMO() ? s : '';
@@ -2350,6 +2379,7 @@ function applyTheme(){ const u = UI(), t = u.theme, r = document.documentElement
 
 /* quoi de neuf ? */
 const NEWS = [
+  {d: '29 décembre 2026 (6)', s: 'Un encadré par compte : ce que ta banque devrait afficher aujourd\'hui.', x: ['Touche un encadré : tu vois chaque ligne du calcul, depuis le dernier solde que tu as donné.', 'Le chiffre est faux ? Tape le vrai solde au même endroit : seul ce compte est corrigé.']},
   {d: '29 décembre 2026 (5)', s: 'Ta paie, enfin claire : reçue ou estimée, et pour quel mois.', x: ['Mes opérations dit simplement : ce qui rentre, ce qui sort, ce qu\'il restera. Et si ta paie est la vraie ou encore une estimation.', 'En notant ta paie, tu vois et tu choisis le mois qu\'elle fait vivre.', 'Une paie notée deux fois, ou rangée dans « Autre rentrée », est repérée : l\'appli te pose la question.', 'Dis une fois ce qui compte pour toi : mes conseils n\'y toucheront jamais.']},
   {d: '29 décembre 2026 (4)', s: 'Des conseils plus raisonnables : garder ce que tu aimes, et chercher d\'abord ce qui ne prive pas.', x: ['Une idée par semaine : un poste qui a augmenté, tes abonnements, tes petits achats, ou un plaisir une fois de moins. Jamais « arrête tout ».', 'Une idée ne te va pas ? Touche « Autre idée » : elle disparaît pendant 3 mois.', 'L\'effort conseillé est plus doux : 20 % de ta semaine au maximum.']},
   {d: '29 décembre 2026 (3)', s: 'Quand ton budget est serré, un conseil court : combien viser, et le geste le plus simple.', x: ['Sous ton chiffre de la semaine : « Vise plutôt 90 € : 20 € resteront sur ton compte ». Si tout va bien, rien ne s\'ajoute.']},
@@ -4173,6 +4203,7 @@ document.addEventListener('click', e => {
   if (a === 'altadd'){ const v = ($('#altn') || {}).value.trim(); if (!v) return; p.alts = [v.slice(0, 60), ...(p.alts || [])].slice(0, 6); saveProf(); openWave(); return; }
   if (a === 'inst'){ openInstall(); return; }
   if (a === 'instno'){ UI().inst = 1; saveProf(); closeSheet(); render(); return; }
+  if (a === 'accbox'){ openAccBox(b.dataset.id); return; }
   if (a === 'heromore'){ heroMore = !heroMore; render(); return; }
   if (a === 'slip'){ openSlip(); return; }
   if (a === 'slon'){ readSlip(); sl.on = b.dataset.v; drawSlip(); return; }
@@ -4185,7 +4216,7 @@ document.addEventListener('click', e => {
   if (a === 'cfcopy'){ const m = CMSG.find(x => x[0] === b.dataset.k)[1]; if (navigator.clipboard) navigator.clipboard.writeText(m).then(() => toast('Message copié.'), () => toast('Copie impossible ici : sélectionne le texte.')); else toast('Copie impossible ici : sélectionne le texte.'); return; }
   if (a === 'bar'){ const id = b.dataset.id, was = !!(p.bar || {})[id]; p.bar = Object.assign({}, p.bar); if (was) delete p.bar[id]; else p.bar[id] = todayISO(); saveProf(); render(); toast(was ? 'Barrière retirée.' : 'Barrière posée. Elle travaille pour toi, maintenant.'); return; }
   if (a === 'diff'){ openDiff(); return; }
-  if (a === 'diffok'){ const c = p.accounts.find(x => x.id === b.dataset.id), d = ($('#dfd') || {}).value; if (!c || !d) return; const was = JSON.stringify({cut: c.cut, chg: c.chg, old: c.old}); Object.assign(c, {old: c.cut, chg: d, cut: null}); saveProf(); closeSheet(); render(); toast('C\'est noté : débit immédiat à partir du ' + fdE(d) + '.', () => { Object.assign(P().accounts.find(x => x.id === c.id), JSON.parse(was)); saveProf(); render(); }); return; }
+  if (a === 'diffok'){ const c = p.accounts.find(x => x.id === b.dataset.id), d = ($('#dfd') || {}).value; if (!c || !d) return; const was = JSON.stringify({cut: c.cut, chg: c.chg, old: c.old}); Object.assign(c, {old: c.cut, chg: d, cut: null}); saveProf(); closeSheet(); render(); toast('C\'est noté : débit immédiat à partir du ' + fdE(d) + '.', () => { const q = P().accounts.find(x => x.id === c.id); if (q) Object.assign(q, JSON.parse(was)); saveProf(); render(); }); return; }
   if (a === 'payplan'){ openPayPlan(); return; }
   if (a === 'urgdel'){ const u = p.urg; ask('Effacer ce que tu as noté sur tes envies ?', 'Tes dépenses et tes envies en attente ne bougent pas.', 'Effacer', () => { P().urg = []; saveProf(); render(); toast('Effacé.', () => { P().urg = u; saveProf(); render(); }); }); return; }
   if (a === 'why'){ if (!p.why) p.why = []; openWhy(); return; }
@@ -4337,7 +4368,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeHelp(
   if (e.key === 'Enter' && draft && ['amt','note','pname','pn','pday','wname'].includes(e.target.id)){ e.preventDefault(); saveDraft(); } });
 $('#fab').addEventListener('click', () => openAdd());
 
-window.__monBudget = {payChecks, payFor, weekAim, weekTips, weekTip, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
+window.__monBudget = {accLedger, snapBase, payChecks, payFor, weekAim, weekTips, weekTip, num, hsh, catName, compute, todayISO, weekGuide, catDrop, syMerge, incOf, catsFix, onField, qrSvg, bkNag, get C(){ return C; }, holes, silence, addCov, bankGaps, eatCatch, redoState, xlsxRows, parseRows, incGot, payDue, incsDue, openMonth, CAS, get newVer(){ return newVer; }, verCheck, dayGuide, nextStep, urgeStats, period, perStart, perEnd, opMonth, lessonList, barList, accPlan, dueBeforePay, weeks, kept, palier, trueBal, svTotal, svAt, SV, P, owedAdv, dueOf, isBiz, coachList: (...a) => coachList(...a), J, go, render, putOp, removeOp, allOps, saveProf, UI, get SY(){ return SY; }, get S(){ return S; }, get openSec(){ return openSec; }, set openSec(v){ openSec = v; }, get view(){ return view; }};   // pour les vérifications automatiques
 view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
 initStore();
 }
